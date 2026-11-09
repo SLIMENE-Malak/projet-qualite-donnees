@@ -107,7 +107,19 @@ def pipeline_qualite_global():
     )
 
     # ========================================================
-    # 8. CONSULTATION FINALE DE L'HISTORIQUE
+    # 8. AUDIT COHERENCE INTER-TABLE
+    # ========================================================
+
+    auditer_coherence = TriggerDagRunOperator(
+        task_id="auditer_coherence",
+        trigger_dag_id="audit_coherence",
+        wait_for_completion=True,
+        poke_interval=5,
+        deferrable=True,
+    )
+
+    # ========================================================
+    # 9. CONSULTATION FINALE DE L'HISTORIQUE
     # ========================================================
 
     consulter_historique = SQLExecuteQueryOperator(
@@ -118,7 +130,7 @@ def pipeline_qualite_global():
     )
 
     # ========================================================
-    # 9. ORCHESTRATION GLOBALE
+    # 10. ORCHESTRATION GLOBALE
     # ========================================================
 
     # Après le chargement :
@@ -135,7 +147,8 @@ def pipeline_qualite_global():
         auditer_completude,
         auditer_conformite,
         auditer_doublons,
-        auditer_heterogeneite
+        auditer_heterogeneite,
+        auditer_coherence,
     ]
 
     # La consultation dépend uniquement des audits
@@ -144,7 +157,8 @@ def pipeline_qualite_global():
         auditer_completude,
         auditer_conformite,
         auditer_doublons,
-        auditer_heterogeneite
+        auditer_heterogeneite,
+        auditer_coherence,
     ] >> consulter_historique
 
 
