@@ -107,7 +107,43 @@ def pipeline_qualite_global():
     )
 
     # ========================================================
-    # 8. CONSULTATION FINALE DE L'HISTORIQUE
+    # 8. AUDIT COHERENCE INTER-TABLE (Isolation Forest)
+    # ========================================================
+
+    auditer_coherence = TriggerDagRunOperator(
+        task_id="auditer_coherence",
+        trigger_dag_id="audit_coherence",
+        wait_for_completion=True,
+        poke_interval=5,
+        deferrable=True,
+    )
+
+    # ========================================================
+    # 9. NETTOYAGE HETEROGENEITE (Harmonisation Paris W→kW)
+    # ========================================================
+
+    nettoyer_heterogeneite = TriggerDagRunOperator(
+        task_id="nettoyer_heterogeneite",
+        trigger_dag_id="nettoyage_heterogeneite",
+        wait_for_completion=True,
+        poke_interval=5,
+        deferrable=True,
+    )
+
+    # ========================================================
+    # 10. NETTOYAGE COHERENCE (Remédiation + Quarantaine)
+    # ========================================================
+
+    nettoyer_coherence = TriggerDagRunOperator(
+        task_id="nettoyer_coherence",
+        trigger_dag_id="nettoyage_coherence",
+        wait_for_completion=True,
+        poke_interval=5,
+        deferrable=True,
+    )
+
+    # ========================================================
+    # 11. CONSULTATION FINALE DE L'HISTORIQUE
     # ========================================================
 
     consulter_historique = SQLExecuteQueryOperator(
@@ -118,7 +154,7 @@ def pipeline_qualite_global():
     )
 
     # ========================================================
-    # 9. ORCHESTRATION GLOBALE
+    # 12. ORCHESTRATION GLOBALE
     # ========================================================
 
     # Après le chargement :
@@ -135,16 +171,21 @@ def pipeline_qualite_global():
         auditer_completude,
         auditer_conformite,
         auditer_doublons,
-        auditer_heterogeneite
+        auditer_heterogeneite,
+        auditer_coherence,
     ]
 
-    # La consultation dépend uniquement des audits
-    # qui écrivent réellement dans l'historique.
+    # Nettoyages déclenchés après leurs audits respectifs
+    auditer_heterogeneite >> nettoyer_heterogeneite
+    auditer_coherence >> nettoyer_coherence
+
+    # La consultation finale attend tous les audits ET les nettoyages
     [
         auditer_completude,
         auditer_conformite,
         auditer_doublons,
-        auditer_heterogeneite
+        nettoyer_heterogeneite,
+        nettoyer_coherence,
     ] >> consulter_historique
 
 
