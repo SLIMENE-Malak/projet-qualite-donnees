@@ -17,7 +17,7 @@ from airflow.providers.common.sql.operators.sql import (
 # sur les copies du schéma nettoyage, facteur par facteur, dans cet ordre :
 #
 #   initialisation -> conformité -> complétude -> hétérogénéité
-#                  -> cohérence -> doublons
+#                  -> cohérence -> doublons -> cibles nettoyées
 #
 # L'ordre compte : la complétude déduit les codes postaux que la conformité
 # a vidés, l'hétérogénéité convertit aussi les valeurs imputées, etc.
@@ -68,7 +68,14 @@ def pipeline_amelioration():
         nettoyer_doublons,
     ]
 
-    # 4. Consultation de l'historique (avant / après)
+    # 4. Cibles : calculées sur les sources (référence "avant") puis
+    #    recalculées sur les tables nettoyées ("après"), et comparées
+    calculer_cibles = declencher("calculer_cibles", "calcul_cibles")
+    calculer_cibles_nettoyees = declencher(
+        "calculer_cibles_nettoyees", "calcul_cibles_nettoyees"
+    )
+
+    # 5. Consultation de l'historique (avant / après)
     consulter_historique = SQLExecuteQueryOperator(
         task_id="consulter_historique",
         conn_id="postgres_projet",
@@ -78,13 +85,14 @@ def pipeline_amelioration():
 
     # Orchestration
     charger_sources >> initialiser_historique >> initialiser_nettoyage
+    charger_sources >> calculer_cibles
 
     precedent = initialiser_nettoyage
     for etape in nettoyages:
         precedent >> etape
         precedent = etape
 
-    precedent >> consulter_historique
+    [precedent, calculer_cibles] >> calculer_cibles_nettoyees >> consulter_historique
 
 
 pipeline_amelioration()

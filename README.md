@@ -156,6 +156,8 @@ La détection (`pipeline_qualite_global`) et l'amélioration (`pipeline_ameliora
 - Chaque DAG `nettoyage_<facteur>` corrige ces copies, dans l'ordre : conformité → complétude → hétérogénéité → cohérence → doublons.
 - Toute valeur ajoutée est tracée par deux colonnes : `<colonne>_impute` (valeur estimée ou mesurée) et `<colonne>_methode`.
 - Chaque nettoyage historise ses mesures « après » dans `qualite.historique_qualite`. L'objet commence par `nettoyage.`, ce qui permet de comparer avant et après.
+- Dernière étape : `calcul_cibles_nettoyees` recalcule les trois cibles à partir de `nettoyage.*` dans le schéma `cible_nettoyee` (valeurs imputées, CSP traduite, poids des doublons), puis les compare à `cible.*` (tâche `comparer_avant_apres`).
+- Les cibles sont mesurées de la même façon avant (`audit_cibles`, dans la pipeline de détection) et après (`calcul_cibles_nettoyees`).
 
 ```powershell
 docker compose exec airflow-scheduler airflow dags test pipeline_amelioration
@@ -214,10 +216,13 @@ dags/
   pipeline_qualite_global.py  Pipeline de détection (tous les audits)
   initialisation_nettoyage.py s1..s4 -> nettoyage.*
   nettoyage_<facteur>.py   Correction d'un facteur dans nettoyage.*
+  calcul_cibles_nettoyees.py nettoyage.* -> cible_nettoyee.*, comparaison avec cible.*
   pipeline_amelioration.py Pipeline d'amélioration (tous les nettoyages, dans l'ordre)
+  commun/                  Code partagé entre DAGs (règle de détection des doublons)
   sql/
     chargement/            Création des tables sources et COPY des CSV
     cibles/                Requêtes des trois tables cibles
+    cibles_nettoyees/      Les mêmes cibles, calculées sur les tables nettoyées
     audit/                 Requêtes d'audit, une par facteur
     nettoyage/             Requêtes de nettoyage, une par facteur
     qualite/               Métamodèle : historique des mesures de qualité

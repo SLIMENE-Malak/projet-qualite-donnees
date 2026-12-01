@@ -107,7 +107,19 @@ def pipeline_qualite_global():
     )
 
     # ========================================================
-    # 8. CONSULTATION FINALE DE L'HISTORIQUE
+    # 8. AUDIT DES DONNEES CALCULEES (tables cibles)
+    # ========================================================
+
+    auditer_cibles = TriggerDagRunOperator(
+        task_id="auditer_cibles",
+        trigger_dag_id="audit_cibles",
+        wait_for_completion=True,
+        poke_interval=5,
+        deferrable=True,
+    )
+
+    # ========================================================
+    # 9. CONSULTATION FINALE DE L'HISTORIQUE
     # ========================================================
 
     consulter_historique = SQLExecuteQueryOperator(
@@ -118,7 +130,7 @@ def pipeline_qualite_global():
     )
 
     # ========================================================
-    # 9. ORCHESTRATION GLOBALE
+    # 10. ORCHESTRATION GLOBALE
     # ========================================================
 
     # Après le chargement :
@@ -138,13 +150,21 @@ def pipeline_qualite_global():
         auditer_heterogeneite
     ]
 
+    # L'audit des cibles mesure les données calculées :
+    # il attend les cibles et l'historique.
+    [
+        calculer_cibles,
+        initialiser_historique
+    ] >> auditer_cibles
+
     # La consultation dépend uniquement des audits
     # qui écrivent réellement dans l'historique.
     [
         auditer_completude,
         auditer_conformite,
         auditer_doublons,
-        auditer_heterogeneite
+        auditer_heterogeneite,
+        auditer_cibles
     ] >> consulter_historique
 
 
