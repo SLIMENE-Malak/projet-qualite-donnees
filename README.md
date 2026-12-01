@@ -137,14 +137,31 @@ Résultat attendu :
 
 | Table                          | Lignes |
 | ------------------------------ | ------ |
-| s1 et s2, population et consommation | 50 chacune |
+| s1.population, s2.population   | 12 chacune |
+| s1.consommation                | 13     |
+| s2.consommation                | 12     |
 | s3.csp                         | 6      |
-| s4.iris                        | 20     |
-| cible.consommation_iris_paris  | 10     |
-| cible.consommation_iris_evry   | 10     |
-| cible.consommation_csp         | 1      |
+| s4.iris                        | 13     |
+| cible.consommation_iris_paris  | 6      |
+| cible.consommation_iris_evry   | 6      |
+| cible.consommation_csp         | 6      |
 
-> **`consommation_csp` ne contient qu'une ligne : ce n'est pas un bug.** Les CSV de `data/` contiennent volontairement des défauts : codes postaux `999`, rues vides, valeurs manquantes, CSP inconnue, adresses écrites différemment entre Population et Consommation. C'est ce que les pipelines d'audit vont mesurer et ce que les pipelines de nettoyage vont corriger. **Ne jamais modifier les fichiers de `data/`.**
+> Les CSV de `data/` contiennent volontairement des défauts : codes postaux invalides (`750050`, `91000a`), valeurs manquantes, CSP sans catégorie, unités différentes entre Paris et Evry, adresses écrites différemment entre Population et Consommation. C'est ce que la pipeline de détection mesure et ce que la pipeline d'amélioration corrige. **Ne jamais modifier les fichiers de `data/`.**
+
+## 6 bis. Pipeline d'amélioration
+
+La détection (`pipeline_qualite_global`) et l'amélioration (`pipeline_amelioration`) sont deux pipelines séparées.
+
+- Les sources `s1` à `s4` ne sont **jamais modifiées**. `initialisation_nettoyage` les recopie dans le schéma `nettoyage` (`nettoyage.s1_population`, `nettoyage.s2_consommation`, `nettoyage.s3_csp`, ...).
+- Chaque DAG `nettoyage_<facteur>` corrige ces copies, dans l'ordre : conformité → complétude → hétérogénéité → cohérence → doublons.
+- Toute valeur ajoutée est tracée par deux colonnes : `<colonne>_impute` (valeur estimée ou mesurée) et `<colonne>_methode`.
+- Chaque nettoyage historise ses mesures « après » dans `qualite.historique_qualite`. L'objet commence par `nettoyage.`, ce qui permet de comparer avant et après.
+
+```powershell
+docker compose exec airflow-scheduler airflow dags test pipeline_amelioration
+```
+
+Pour lancer un nettoyage seul, exécuter d'abord `initialisation_nettoyage` (qui efface les corrections précédentes), puis le DAG du facteur.
 
 ## 7. Arrêter, redémarrer, repartir de zéro
 
@@ -193,11 +210,17 @@ data/                      CSV sources, à ne pas modifier
 dags/
   chargement_sources.py    CSV -> s1..s4
   calcul_cibles.py         s1..s4 -> cible.*
+  audit_<facteur>.py       Mesure d'un facteur, historisée dans qualite.historique_qualite
+  pipeline_qualite_global.py  Pipeline de détection (tous les audits)
+  initialisation_nettoyage.py s1..s4 -> nettoyage.*
+  nettoyage_<facteur>.py   Correction d'un facteur dans nettoyage.*
+  pipeline_amelioration.py Pipeline d'amélioration (tous les nettoyages, dans l'ordre)
   sql/
     chargement/            Création des tables sources et COPY des CSV
     cibles/                Requêtes des trois tables cibles
-    audit/                 Requêtes d'audit, une par facteur (à venir)
-    nettoyage/             Requêtes de nettoyage, une par facteur (à venir)
+    audit/                 Requêtes d'audit, une par facteur
+    nettoyage/             Requêtes de nettoyage, une par facteur
+    qualite/               Métamodèle : historique des mesures de qualité
 ```
 
 ## 10. Problèmes fréquents
