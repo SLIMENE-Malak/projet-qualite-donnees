@@ -23,7 +23,8 @@ FICHIER_SQL_INIT_TABLES = "qualite/creation_tables_remediation_coherence.sql"
 FICHIER_SQL_QUARANTAINE = "nettoyage/preparer_quarantaine_coherence.sql"
 FICHIER_SQL_HISTORISATION = "nettoyage/historiser_amelioration_coherence.sql"
 
-# Seuil physique de consommation quotidienne aberrante pour un logement individuel
+# Protection des cibles : au-dela, une consommation est ecartee du calcul des moyennes.
+# Ce seuil est un choix du projet, pas une mesure de coherence inter-table.
 SEUIL_CONSO_ABERRANTE_KWH = 100.0
 
 
@@ -282,10 +283,10 @@ def nettoyage_coherence():
     # --------------------------------------------------------
     # 4. REGLES DE COHERENCE APRES NETTOYAGE (meme script que l'audit)
     # --------------------------------------------------------
-    preparer_reference = SQLExecuteQueryOperator(
-        task_id="preparer_reference",
+    preparer_controles = SQLExecuteQueryOperator(
+        task_id="preparer_controles",
         conn_id="postgres_projet",
-        sql="qualite/creation_reference_coherence.sql",
+        sql="qualite/creation_controles_coherence.sql",
     )
 
     controler_regles = SQLExecuteQueryOperator(
@@ -297,7 +298,7 @@ def nettoyage_coherence():
     )
 
     initialiser_tables >> preparer_quarantaine >> bilan >> enregistrer_amelioration
-    [preparer_reference, bilan] >> controler_regles
+    [preparer_controles, bilan] >> controler_regles
 
 
 nettoyage_coherence()

@@ -1,81 +1,89 @@
--- Audit de cohérence par règles : taux = contrôles respectés / contrôles évaluables.
+-- Audit de cohérence INTER-TABLE : chaque règle croise deux tables.
+-- Taux = contrôles respectés / contrôles évaluables.
 -- Phase mesurée : {{ params.phase }} ('sources' avant nettoyage, 'nettoyage' après).
---   R1 consommation_benchmark : consommation dans la plage autour de la moyenne Enedis
---   R2 salaire_bornes         : salaire min <= moyen <= max
---   R3 csp_referentiel        : la CSP de la personne existe dans s3.csp
---   R4 code_postal_ville      : Paris 75001 à 75020 ou 75116, Evry-Courcouronnes 91000 ou 91080
--- Une valeur absente (complétude) ou un code postal sans 5 chiffres (conformité) n'est
--- pas évaluable : le même défaut n'est pas compté dans deux facteurs.
--- Les sources de Paris sont en W/j : elles sont converties avant la comparaison (l'écart
--- d'unité relève de l'hétérogénéité). Les tables nettoyées sont déjà en kW/j.
+--   R1 population_csp         : la CSP de la personne existe dans s3.csp
+--   R2 population_consommation: l'adresse de la personne correspond à un logement
+--   R3 consommation_iris      : la rue du logement est rattachée à un IRIS de sa ville
+--   R4 population_paris_evry  : une même personne (nom, prénom) a la même CSP dans les deux villes
+-- Les liens absents ne sont pas réparés par le nettoyage : on n'invente ni logement, ni
+-- IRIS, ni CSP. Le taux peut donc rester le même après nettoyage.
+-- Une valeur absente n'est pas évaluable (elle relève de la complétude).
 {% if params.phase == 'sources' %}
-{% set pop1, pop2, conso1, conso2, csp = 's1.population', 's2.population', 's1.consommation', 's2.consommation', 's3.csp' %}
-{% set diviseur_paris = 1000 %}
+{% set prefixe1, prefixe2, iris = 's1.', 's2.', 's4.iris' %}
 {% else %}
-{% set pop1, pop2, conso1, conso2, csp = 'nettoyage.s1_population', 'nettoyage.s2_population', 'nettoyage.s1_consommation', 'nettoyage.s2_consommation', 'nettoyage.s3_csp' %}
-{% set diviseur_paris = 1 %}
+{% set prefixe1, prefixe2, iris = 'nettoyage.s1_', 'nettoyage.s2_', 'nettoyage.s4_iris' %}
 {% endif %}
 
 DELETE FROM qualite.controles_coherence WHERE phase = '{{ params.phase }}';
 
-WITH plage AS (
-    SELECT kwh_an_par_site / 365 / facteur_tolerance AS mini,
-        kwh_an_par_site / 365 * facteur_tolerance AS maxi
-    FROM qualite.reference_consommation
-    ORDER BY annee DESC
-    LIMIT 1
-),
-consommations AS (
-    SELECT 's1.consommation' AS objet, id_adr, TRIM(code_postal) AS cp,
-        nb_kw_jour / {{ diviseur_paris }} AS kwh_jour,
-        '^75(0(0[1-9]|1[0-9]|20)|116)$' AS cp_valide, '75001-75020, 75116' AS cp_attendu
-    FROM {{ conso1 }}
-    UNION ALL
-    SELECT 's2.consommation', id_adr, TRIM(code_postal), nb_kw_jour,
-        '^910(00|80)$', '91000, 91080'
-    FROM {{ conso2 }}
-),
-salaires AS (
-    SELECT id_csp, salaire_moyen,
-        NULLIF(REGEXP_REPLACE(salaire_min, '[^0-9]', '', 'g'), '')::NUMERIC AS mini,
-        NULLIF(REGEXP_REPLACE(salaire_max, '[^0-9]', '', 'g'), '')::NUMERIC AS maxi
-    FROM {{ csp }}
-),
-personnes AS (
-    SELECT 's1.population' AS objet, p.id_personne, p.csp, m.id_csp
-    FROM {{ pop1 }} p
+WITH personnes AS (
+{% for source, prefixe in [('s1', prefixe1), ('s2', prefixe2)] %}
+    SELECT '{{ source }}' AS source, p.id_personne, p.csp, p.adresse,
+        LOWER(TRIM(p.nom)) || ' ' || LOWER(TRIM(p.prenom)) AS identite,
+        {% if source == 's1' %}m.id_csp{% else %}TRIM(p.csp){% endif %} AS id_csp,
+{% if params.phase == 'sources' %}
+        REGEXP_MATCH(
+            TRANSLATE(LOWER(TRIM(p.adresse)), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc'),
+            '(\d+(?:\s?(?:bis|ter))?)\s+([^0-9,]+)$'
+        ) AS adr
+{% else %}
+        ARRAY[
+            p.adresse_numero,
+            TRANSLATE(LOWER(p.adresse_rue), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc')
+        ] AS adr
+{% endif %}
+    FROM {{ prefixe }}population p
         LEFT JOIN s3.correspondance_csp m ON m.libelle_source = TRIM(p.csp)
+    {% if not loop.last %}UNION ALL{% endif %}
+{% endfor %}
+),
+logements AS (
+    SELECT 's1' AS source, 'Paris' AS ville, id_adr,
+        LOWER(TRIM(n)) AS n, LOWER(TRIM(nom_rue)) AS rue
+    FROM {{ prefixe1 }}consommation
     UNION ALL
-    SELECT 's2.population', id_personne, csp, TRIM(csp)
-    FROM {{ pop2 }}
+    SELECT 's2', 'Evry-Courcouronnes', id_adr, LOWER(TRIM(n)), LOWER(TRIM(nom_rue))
+    FROM {{ prefixe2 }}consommation
 )
 INSERT INTO qualite.controles_coherence
-SELECT '{{ params.phase }}', 'R1 consommation_benchmark', c.objet, c.id_adr,
-    ROUND(c.kwh_jour, 2)::TEXT,
-    ROUND(p.mini, 2) || ' à ' || ROUND(p.maxi, 2) || ' kWh/j',
-    c.kwh_jour BETWEEN p.mini AND p.maxi
-FROM consommations c CROSS JOIN plage p
-UNION ALL
-SELECT '{{ params.phase }}', 'R2 salaire_bornes', 's3.csp', id_csp,
-    salaire_moyen::TEXT, mini || ' à ' || maxi,
-    salaire_moyen BETWEEN mini AND maxi
-FROM salaires
-UNION ALL
-SELECT '{{ params.phase }}', 'R3 csp_referentiel', p.objet, p.id_personne,
-    p.csp, 'CSP de s3.csp',
-    CASE WHEN NULLIF(TRIM(p.csp), '') IS NOT NULL
+SELECT '{{ params.phase }}', 'R1 population_csp', source || '.population', id_personne,
+    csp, 'CSP présente dans s3.csp',
+    CASE WHEN NULLIF(TRIM(csp), '') IS NOT NULL
         THEN EXISTS (SELECT 1 FROM s3.csp r WHERE r.id_csp = p.id_csp) END
 FROM personnes p
 UNION ALL
-SELECT '{{ params.phase }}', 'R4 code_postal_ville', objet, id_adr,
-    cp, cp_attendu,
-    CASE WHEN cp ~ '^[0-9]{5}$' THEN cp ~ cp_valide END
-FROM consommations;
+SELECT '{{ params.phase }}', 'R2 population_consommation', source || '.population', id_personne,
+    adresse, 'logement de même numéro et même rue',
+    CASE WHEN NULLIF(TRIM(adresse), '') IS NOT NULL
+        THEN EXISTS (
+            SELECT 1 FROM logements l
+            WHERE l.source = p.source
+                AND REPLACE(p.adr[1], ' ', '') = l.n
+                AND RIGHT(' ' || TRIM(p.adr[2]), LENGTH(l.rue) + 1) = ' ' || l.rue
+        ) END
+FROM personnes p
+UNION ALL
+SELECT '{{ params.phase }}', 'R3 consommation_iris', source || '.consommation', id_adr,
+    rue, 'rue présente dans IRIS (' || ville || ')',
+    CASE WHEN NULLIF(rue, '') IS NOT NULL
+        THEN EXISTS (
+            SELECT 1 FROM {{ iris }} i
+            WHERE i.id_ville = l.ville
+                AND RIGHT(' ' || l.rue, LENGTH(TRIM(i.id_rue)) + 1) = ' ' || LOWER(TRIM(i.id_rue))
+        ) END
+FROM logements l
+UNION ALL
+SELECT '{{ params.phase }}', 'R4 population_paris_evry', 's1.population <-> s2.population',
+    a.id_personne || ' / ' || b.id_personne,
+    a.id_csp || ' / ' || b.id_csp, 'même CSP dans les deux villes',
+    a.id_csp = b.id_csp
+FROM personnes a
+    JOIN personnes b ON b.identite = a.identite AND a.source = 's1' AND b.source = 's2';
 
 INSERT INTO qualite.historique_qualite (facteur, objet, metrique, valeur, unite)
 SELECT 'coherence',
     '{{ params.phase }}.' || COALESCE(regle, 'toutes les règles'),
-    'taux_coherence_regles',
+    'taux_coherence_inter_table',
     ROUND(100.0 * COUNT(*) FILTER (WHERE respecte) / COUNT(respecte), 2),
     '%'
 FROM qualite.controles_coherence

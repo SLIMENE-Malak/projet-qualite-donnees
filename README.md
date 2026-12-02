@@ -163,6 +163,9 @@ La détection (`pipeline_qualite_global`) et l'amélioration (`pipeline_ameliora
 docker compose exec airflow-scheduler airflow dags test pipeline_amelioration
 ```
 
+- **Cohérence inter-table** : l'Isolation Forest repère les combinaisons CSP / salaire / consommation atypiques, et quatre règles SQL vérifient les liens entre les tables (`dags/sql/audit/regles_coherence.sql`, résultats dans `qualite.controles_coherence`). Les liens absents sont signalés, jamais inventés : ce taux peut rester le même après nettoyage.
+- Les pipelines déclenchent d'autres DAGs : **tous les DAGs du projet doivent être activés** dans l'interface, sinon la pipeline attend sans fin.
+
 Pour lancer un nettoyage seul, exécuter d'abord `initialisation_nettoyage` (qui efface les corrections précédentes), puis le DAG du facteur.
 
 ## 7. Arrêter, redémarrer, repartir de zéro

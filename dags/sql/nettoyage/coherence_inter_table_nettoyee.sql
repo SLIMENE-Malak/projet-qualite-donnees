@@ -7,17 +7,17 @@
 -- unite_ok : FALSE si une ligne de Paris n'a pas été convertie.
 WITH personnes AS (
     SELECT 's1' AS source, 'Paris' AS ville, id_personne, nom, prenom, csp, id_csp,
-        REGEXP_MATCH(
-            TRANSLATE(LOWER(TRIM(adresse)), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc'),
-            '(\d+(?:\s?(?:bis|ter))?)\s+([^0-9,]+)$'
-        ) AS adr
+        ARRAY[
+            adresse_numero,
+            TRANSLATE(LOWER(adresse_rue), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc')
+        ] AS adr
     FROM nettoyage.s1_population
     UNION ALL
     SELECT 's2', 'Evry', id_personne, nom, prenom, csp, id_csp,
-        REGEXP_MATCH(
-            TRANSLATE(LOWER(TRIM(adresse)), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc'),
-            '(\d+(?:\s?(?:bis|ter))?)\s+([^0-9,]+)$'
-        )
+        ARRAY[
+            adresse_numero,
+            TRANSLATE(LOWER(adresse_rue), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc')
+        ]
     FROM nettoyage.s2_population
 ),
 logements AS (

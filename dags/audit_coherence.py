@@ -238,14 +238,14 @@ def audit_coherence():
     resultats >> enregistrer_historique
 
     # ========================================================
-    # REGLES DE COHERENCE (SQL) : taux officiel, avec benchmark Enedis
-    # L'Isolation Forest ci-dessus sert a reperer les cas a verifier.
+    # REGLES INTER-TABLES (SQL) : les liens entre les tables existent-ils ?
+    # Complete l'Isolation Forest, qui cherche les combinaisons atypiques.
     # ========================================================
 
-    preparer_reference = SQLExecuteQueryOperator(
-        task_id="preparer_reference",
+    preparer_controles = SQLExecuteQueryOperator(
+        task_id="preparer_controles",
         conn_id="postgres_projet",
-        sql="qualite/creation_reference_coherence.sql",
+        sql="qualite/creation_controles_coherence.sql",
     )
 
     controler_regles = SQLExecuteQueryOperator(
@@ -256,7 +256,7 @@ def audit_coherence():
         show_return_value_in_logs=True,
     )
 
-    preparer_reference >> controler_regles
+    preparer_controles >> controler_regles
 
 
 audit_coherence()
