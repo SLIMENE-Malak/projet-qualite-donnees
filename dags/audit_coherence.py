@@ -74,13 +74,10 @@ def audit_coherence():
         # 2. TRAITEMENT DES VALEURS MANQUANTES
         # ====================================================
 
-        # Pour les ouvriers (CSP 6), salaire_moyen est NULL dans s3.csp.
-        # Estimation par le milieu de la fourchette min/max (16 830 - 36 060 = 26 445 €)
+        # L'audit mesure les sources sans les corriger : une ligne incomplète (ex. salaire
+        # moyen de la CSP 6) n'est pas évaluable. L'estimation du salaire est faite une
+        # seule fois, par nettoyage_completude (nettoyage.s3_csp).
         df_traite = df.copy()
-        ouvriers_mask = df_traite["id_csp"] == "6"
-        df_traite.loc[ouvriers_mask, "salaire_moyen"] = df_traite.loc[
-            ouvriers_mask, "salaire_moyen"
-        ].fillna(26445.0)
 
         # Lignes avec données exploitables pour l'algorithme
         mask_evaluable = (
@@ -239,6 +236,27 @@ def audit_coherence():
     )
 
     resultats >> enregistrer_historique
+
+    # ========================================================
+    # REGLES DE COHERENCE (SQL) : taux officiel, avec benchmark Enedis
+    # L'Isolation Forest ci-dessus sert a reperer les cas a verifier.
+    # ========================================================
+
+    preparer_reference = SQLExecuteQueryOperator(
+        task_id="preparer_reference",
+        conn_id="postgres_projet",
+        sql="qualite/creation_reference_coherence.sql",
+    )
+
+    controler_regles = SQLExecuteQueryOperator(
+        task_id="controler_regles_coherence",
+        conn_id="postgres_projet",
+        sql="audit/regles_coherence.sql",
+        params={"phase": "sources"},
+        show_return_value_in_logs=True,
+    )
+
+    preparer_reference >> controler_regles
 
 
 audit_coherence()

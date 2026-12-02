@@ -83,17 +83,18 @@ def nettoyage_heterogeneite():
         ratio_avant = float(ligne["ratio_avant"])
         ratio_apres = float(ligne["ratio_apres"])
         nb_lignes_converties = int(ligne["nb_lignes_converties"])
-        statut_validation = str(ligne["statut_validation"])
+        taux_harmonisation = float(ligne["taux_harmonisation"])
+        est_conforme = bool(ligne["est_conforme"])
+        statut = "HARMONISE" if est_conforme else "ECART_RESIDUEL"
 
         logging.info("Nombre de lignes converties à Paris : %s", nb_lignes_converties)
         logging.info("Moyenne Paris AVANT (Watts/j) : %.2f W/j", moyenne_paris_avant)
         logging.info("Moyenne Paris APRES (kW/j)    : %.2f kW/j (facteur 10^-3)", moyenne_paris_apres)
         logging.info("Moyenne Évry de référence    : %.2f kW/j", moyenne_evry)
-        logging.info("Ratio d'échelle AVANT         : %.4f (Ordre 10^-3)", ratio_avant)
-        logging.info("Ratio d'échelle APRES         : %.4f (Ordre 10^0 - Alignement optimal)", ratio_apres)
-        logging.info("Statut du contrôle de conformité : %s", statut_validation)
-
-        taux_harmonisation = 100.0 if "CONFORME" in statut_validation else 0.0
+        logging.info("Ratio d'échelle AVANT         : %.4f", ratio_avant)
+        logging.info("Ratio d'échelle APRES         : %.4f (attendu entre 0,5 et 2)", ratio_apres)
+        logging.info("Taux d'harmonisation          : %.2f %%", taux_harmonisation)
+        logging.info("Statut du contrôle            : %s", statut)
 
         # Enregistrement dans le journal de suivi de remédiation
         with hook.get_conn() as conn:
@@ -123,7 +124,7 @@ def nettoyage_heterogeneite():
                         %s,
                         %s,
                         %s,
-                        'HARMONISE'
+                        %s
                     );
                 """, (
                     nb_lignes_converties,
@@ -131,8 +132,16 @@ def nettoyage_heterogeneite():
                     moyenne_paris_apres,
                     ratio_avant,
                     ratio_apres,
+                    statut,
                 ))
             conn.commit()
+
+        # L'écart est journalisé, puis la pipeline s'arrête : les cibles ne doivent
+        # pas être calculées avec des unités différentes.
+        if not est_conforme:
+            raise ValueError(
+                f"Unités non harmonisées : ratio {ratio_apres} hors de l'intervalle 0,5 - 2."
+            )
 
         return {
             "moyenne_paris_avant": moyenne_paris_avant,
@@ -159,6 +168,7 @@ def nettoyage_heterogeneite():
             "ratio_avant": resultats_validation["ratio_avant"],
             "ratio_apres": resultats_validation["ratio_apres"],
             "nb_lignes_converties": resultats_validation["nb_lignes_converties"],
+            "taux_harmonisation": resultats_validation["taux_harmonisation"],
         },
     )
 

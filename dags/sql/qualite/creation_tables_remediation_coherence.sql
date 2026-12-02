@@ -55,3 +55,7 @@ CREATE TABLE IF NOT EXISTS qualite.donnees_coherentes_nettoyees (
     date_validation TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
 );
 
+
+-- is_coherent NULL : ligne non evaluable (CSP hors referentiel ou donnee manquante)
+ALTER TABLE qualite.donnees_coherentes_nettoyees
+    ALTER COLUMN is_coherent DROP NOT NULL;

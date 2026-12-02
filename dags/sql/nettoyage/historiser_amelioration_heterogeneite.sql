@@ -30,7 +30,7 @@ VALUES
         'heterogeneite',
         's1.consommation.nb_kw_jour <-> s2.consommation.nb_kw_jour',
         'taux_harmonisation_echelle',
-        100.0000,
+        %(taux_harmonisation)s,
         '%%'
     ),
     (

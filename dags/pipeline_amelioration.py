@@ -74,6 +74,15 @@ def pipeline_amelioration():
         nettoyer_doublons,
     ]
 
+    # Mesure finale : la cohérence vide les valeurs mises en quarantaine après la
+    # mesure faite par nettoyage_completude. On remesure donc l'état réel final.
+    mesurer_completude_finale = SQLExecuteQueryOperator(
+        task_id="mesurer_completude_finale",
+        conn_id="postgres_projet",
+        sql="nettoyage/historiser_completude_nettoyee.sql",
+        show_return_value_in_logs=True,
+    )
+
     # 4. Cibles : calculées sur les sources (référence "avant") puis
     #    recalculées sur les tables nettoyées ("après"), et comparées
     calculer_cibles = declencher("calculer_cibles", "calcul_cibles")
@@ -98,7 +107,12 @@ def pipeline_amelioration():
         precedent >> etape
         precedent = etape
 
-    [precedent, calculer_cibles] >> calculer_cibles_nettoyees >> consulter_historique
+    precedent >> mesurer_completude_finale
+    (
+        [mesurer_completude_finale, calculer_cibles]
+        >> calculer_cibles_nettoyees
+        >> consulter_historique
+    )
 
 
 pipeline_amelioration()

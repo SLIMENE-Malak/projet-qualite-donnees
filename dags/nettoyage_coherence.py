@@ -2,7 +2,6 @@ from datetime import datetime
 import logging
 
 import pandas as pd
-import numpy as np
 
 from airflow.sdk import dag, task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -15,21 +14,28 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 
 CONTAMINATION = 0.15
 RANDOM_STATE = 42
-FICHIER_SQL_EXTRACTION = "/opt/airflow/dags/sql/audit/coherence_inter_table.sql"
+VARIABLES = ["id_csp", "salaire_moyen", "nb_kw_jour"]
+
+FICHIER_SQL_EXTRACTION = (
+    "/opt/airflow/dags/sql/nettoyage/coherence_inter_table_nettoyee.sql"
+)
 FICHIER_SQL_INIT_TABLES = "qualite/creation_tables_remediation_coherence.sql"
+FICHIER_SQL_QUARANTAINE = "nettoyage/preparer_quarantaine_coherence.sql"
 FICHIER_SQL_HISTORISATION = "nettoyage/historiser_amelioration_coherence.sql"
 
 # Seuil physique de consommation quotidienne aberrante pour un logement individuel
 SEUIL_CONSO_ABERRANTE_KWH = 100.0
 
-# Estimation déterministe du salaire moyen Ouvriers (CSP 6) :
-# s3.csp : min = 16 830 €, max = 36 060 € -> moyenne = 26 445 €
-SALAIRE_MOYEN_OUVRIER_REF = 26445.0
-
 
 # ============================================================
 # DAG : AMELIORATION & REMEDIATION DE LA COHERENCE INTER-TABLE
 # ============================================================
+# S'exécute après la complétude et l'hétérogénéité, sur les tables nettoyage.* :
+# CSP traduite, salaire de la CSP 6 estimé (nettoyage.s3_csp) et Paris en kW/j.
+#
+# Taux de cohérence avant / après : un seul Isolation Forest est entraîné, sur les
+# données avant quarantaine. Le même modèle et le même seuil jugent les deux états.
+# Une combinaison encore atypique après remédiation est comptée comme telle.
 
 @dag(
     dag_id="nettoyage_coherence",
@@ -37,16 +43,12 @@ SALAIRE_MOYEN_OUVRIER_REF = 26445.0
     schedule=None,
     catchup=False,
     template_searchpath="/opt/airflow/dags/sql",
-    tags=[
-        "nettoyage",
-        "remediation",
-        "coherence"
-    ],
+    tags=["nettoyage", "remediation", "coherence"],
 )
 def nettoyage_coherence():
 
     # --------------------------------------------------------
-    # 1. INITIALISATION DES TABLES DE SUIVI ET DE QUARANTAINE
+    # 1. TABLES DE SUIVI, ET ANNULATION DE LA QUARANTAINE PRECEDENTE
     # --------------------------------------------------------
     initialiser_tables = SQLExecuteQueryOperator(
         task_id="initialiser_tables_suivi",
@@ -54,404 +56,208 @@ def nettoyage_coherence():
         sql=FICHIER_SQL_INIT_TABLES,
     )
 
+    preparer_quarantaine = SQLExecuteQueryOperator(
+        task_id="preparer_quarantaine",
+        conn_id="postgres_projet",
+        sql=FICHIER_SQL_QUARANTAINE,
+    )
+
     # --------------------------------------------------------
-    # 2. PROCESSUS COMPLET DE REMEDIATION ET AMELIORATION
+    # 2. DETECTION, QUALIFICATION ET REMEDIATION
     # --------------------------------------------------------
     @task(task_id="executer_remediation_coherence", multiple_outputs=True)
     def executer_remediation():
-        """
-        Exécute le processus complet d'amélioration de la qualité :
-        1. Détection des incohérences inter-tables (Population, CSP, Conso).
-        2. Qualification précise des anomalies (métier vs statistique vs manquante).
-        3. Recherche de la cause racine.
-        4. Application prudente des corrections autorisées et mise en quarantaine.
-        5. Validation de la qualité après correction.
-        6. Traçabilité détaillée dans les tables PostgreSQL.
-        7. Calcul des métriques objectives avant/après.
-        """
-
         from sklearn.ensemble import IsolationForest
         from sklearn.preprocessing import StandardScaler
-
-        logging.info("========== DEBUT DU PROCESSUS D'AMELIORATION DE LA COHERENCE ==========")
 
         hook = PostgresHook(postgres_conn_id="postgres_projet")
 
         # ----------------------------------------------------
-        # ETAPE 1 : EXTRACTION DES DONNEES SOURCES INTER-TABLES
+        # A. Extraction des données nettoyées
         # ----------------------------------------------------
         with open(FICHIER_SQL_EXTRACTION, "r", encoding="utf-8") as f:
-            sql_query = f.read()
+            df = hook.get_df(f.read())
 
-        df_source = hook.get_df(sql_query)
-        nb_total = len(df_source)
-
-        logging.info("Extraction réussie : %s enregistrements issus de la jointure tripartite.", nb_total)
-
-        # ----------------------------------------------------
-        # ETAPE 2 : EVALUATION INITIALE (AVANT REMEDIATION)
-        # ----------------------------------------------------
-        # Détection initiale par Isolation Forest sur les données avec imputation minimale d'alignement
-        df_eval_avant = df_source.copy()
-        
-        # Données complètes initiales
-        df_eval_avant["id_csp_num"] = pd.to_numeric(df_eval_avant["id_csp"], errors="coerce")
-        # Avant remédiation, les ouvriers ont salaire_moyen = NaN
-        # Pour évaluer les données complètes initiales :
-        masque_initial = (
-            df_eval_avant["id_csp_num"].notna()
-            & df_eval_avant["salaire_moyen"].notna()
-            & df_eval_avant["nb_kw_jour"].notna()
-        )
-        
-        # Avec prise en compte des salaires ouvriers pour évaluer les 15 profils avec consommation
-        df_eval_init = df_eval_avant.copy()
-        df_eval_init.loc[df_eval_init["id_csp"] == "6", "salaire_moyen"] = SALAIRE_MOYEN_OUVRIER_REF
-        masque_complet = (
-            df_eval_init["id_csp_num"].notna()
-            & df_eval_init["salaire_moyen"].notna()
-            & df_eval_init["nb_kw_jour"].notna()
-        )
-        df_model_avant = df_eval_init[masque_complet].copy()
-        nb_evaluables_avant = len(df_model_avant)
-
-        scaler_avant = StandardScaler()
-        X_avant = scaler_avant.fit_transform(
-            df_model_avant[["id_csp_num", "salaire_moyen", "nb_kw_jour"]].values
-        )
-        iso_avant = IsolationForest(contamination=CONTAMINATION, random_state=RANDOM_STATE)
-        preds_avant = iso_avant.fit_predict(X_avant)
-        scores_avant = -iso_avant.score_samples(X_avant)
-
-        df_model_avant["score_anomalie_avant"] = np.round(scores_avant, 4)
-        df_model_avant["is_coherent_avant"] = (preds_avant == 1)
-
-        nb_coherents_avant = int((df_model_avant["is_coherent_avant"] == True).sum())
-        nb_atypiques_avant = int((df_model_avant["is_coherent_avant"] == False).sum())
-        taux_coherence_avant = round((nb_coherents_avant / nb_evaluables_avant) * 100.0, 2)
-
-        logging.info("--- ETAT INITIAL (AVANT REMEDIATION) ---")
-        logging.info("Enregistrements évalués : %s", nb_evaluables_avant)
-        logging.info("Enregistrements cohérents : %s", nb_coherents_avant)
-        logging.info("Anomalies statistiques détectées : %s", nb_atypiques_avant)
-        logging.info("Taux de cohérence initial : %.2f %%", taux_coherence_avant)
+        if not df["unite_ok"].all():
+            raise ValueError(
+                "Consommations de Paris non converties en kW/j : "
+                "lancer nettoyage_heterogeneite avant nettoyage_coherence."
+            )
 
         # ----------------------------------------------------
-        # ETAPES 3 & 4 : QUALIFICATION, RECHERCHE CAUSES ET REMEDIATION
+        # B. Isolation Forest : un modèle, appliqué avant et après
         # ----------------------------------------------------
-        liste_suivi = []
-        liste_quarantaine = []
-        liste_nettoyee = []
+        mesures = df[VARIABLES].apply(pd.to_numeric, errors="coerce")
+        evaluable = mesures.notna().all(axis=1)
 
-        nb_anomalies_detectees = 0
-        nb_anomalies_corrigees = 0
-        nb_mises_en_quarantaine = 0
-        nb_en_attente_revue = 0
+        X = StandardScaler().fit_transform(mesures[evaluable].values)
+        modele = IsolationForest(contamination=CONTAMINATION, random_state=RANDOM_STATE)
+        modele.fit(X)
 
-        for _, row in df_source.iterrows():
-            id_p = row["id_personne"]
-            ville = row["ville"]
-            nom = row["nom"]
-            prenom = row["prenom"]
-            id_csp = row["id_csp"]
-            csp_lib = row["csp_libelle"]
-            sal_moyen = row["salaire_moyen"]
-            conso = row["nb_kw_jour"]
+        df["score_anomalie"] = None
+        df["is_coherent"] = None
+        df.loc[evaluable, "score_anomalie"] = (-modele.score_samples(X)).round(4)
+        df.loc[evaluable, "is_coherent"] = modele.predict(X) == 1
 
-            # Cas 1 : Consommation aberrante (> 100 kWh/j pour un logement)
+        # ----------------------------------------------------
+        # C. Qualification : une règle par situation
+        # ----------------------------------------------------
+        suivi = []
+        statuts = []
+
+        def signaler(ligne, colonnes, nature, gravite, cause, regle, valeur, methode, statut):
+            population = "s1" if ligne["ville"] == "Paris" else "s2"
+            suivi.append((
+                ligne["id_personne"], ligne["ville"],
+                f"{population}.population x {population}.consommation x s3.csp",
+                colonnes, nature, gravite, cause, regle, valeur, None, methode, statut,
+            ))
+
+        for _, ligne in df.iterrows():
+            conso = ligne["nb_kw_jour"]
+            statut = "VALIDE_CONFORME"
+
             if pd.notna(conso) and float(conso) > SEUIL_CONSO_ABERRANTE_KWH:
-                nb_anomalies_detectees += 1
-                nb_mises_en_quarantaine += 1
-                val_recommandee = round(float(conso) / 100.0, 2) # Hypothèse facteur 100 ou virgule
+                statut = "EN_QUARANTAINE"
+                signaler(
+                    ligne, "consommation.nb_kw_jour",
+                    "INCOHERENCE_STATISTIQUE_CRITIQUE", "CRITIQUE",
+                    f"Consommation quotidienne aberrante ({conso} kWh/j) : probable erreur "
+                    "de saisie ou compteur collectif rattaché à un particulier.",
+                    f"Règle R2 — Quarantaine des consommations > {SEUIL_CONSO_ABERRANTE_KWH:.0f} kWh/j",
+                    str(conso), "QUARANTAINE_ISOLATION", statut,
+                )
+            elif pd.isna(ligne["id_csp"]):
+                statut = "HORS_CHAMP_ACTIF"
+                signaler(
+                    ligne, "population.csp",
+                    "INCOHERENCE_REFERENTIEL_NON_ACTIF", "FAIBLE",
+                    "Statut sans correspondance dans le référentiel s3.csp (CSP 1 à 6).",
+                    "Règle R6 — Hors champ des actifs, conservation pour information.",
+                    str(ligne["csp_libelle"]), "AUCUNE", "NON_APPLICABLE_ACTIF",
+                )
+            elif pd.isna(conso):
+                statut = "INCOMPLET_CONSO_ABSENTE"
+                signaler(
+                    ligne, "consommation.nb_kw_jour",
+                    "VALEUR_MANQUANTE_COMPTAGE", "HAUTE",
+                    "Consommation absente, non estimée par la complétude.",
+                    "Règle R5 — Signalement pour relevé de compteur.",
+                    "NULL", "SIGNALEMENT_METIER", "NON_CORRIGIBLE_COMPTAGE_ABSENT",
+                )
+            elif str(ligne["id_csp"]) == "1" and ligne["ville"] == "Paris":
+                statut = "ATYPIQUE_EN_ATTENTE_REVUE"
+                signaler(
+                    ligne, "population.csp, population.adresse",
+                    "INCOHERENCE_STATISTIQUE_MODEREE", "MOYENNE",
+                    "Activité agricole déclarée avec résidence dans Paris : rare mais possible.",
+                    "Règle R3 — Conservation sans modification, revue humaine.",
+                    "CSP=1 (Agriculteur), Paris", "REVUE_MANUELLE", "EN_ATTENTE_VALIDATION",
+                )
+            elif pd.notna(ligne["is_coherent"]) and not ligne["is_coherent"]:
+                statut = "ATYPIQUE_EN_ATTENTE_REVUE"
+                signaler(
+                    ligne, "population.csp, csp.salaire_moyen, consommation.nb_kw_jour",
+                    "INCOHERENCE_STATISTIQUE_MODEREE", "MOYENNE",
+                    "Combinaison CSP / salaire / consommation atypique selon l'Isolation "
+                    f"Forest (score {ligne['score_anomalie']}), sans cause certaine.",
+                    "Règle R4 — Conservation sans modification, revue humaine.",
+                    str(conso), "REVUE_MANUELLE", "EN_ATTENTE_VALIDATION",
+                )
 
-                liste_suivi.append({
-                    "id_enregistrement": id_p,
-                    "ville": ville,
-                    "tables_impliquees": "s2.population x s2.consommation x s3.csp",
-                    "colonnes_impliquees": "consommation.nb_kw_jour",
-                    "nature_anomalie": "INCOHERENCE_STATISTIQUE_CRITIQUE",
-                    "gravite": "CRITIQUE",
-                    "cause_identifiee": "Consommation quotidienne aberrante (548.49 kWh/j). Probable erreur de facteur 100 ou compteur collectif rattaché à un particulier.",
-                    "regle_appliquee": "Règle R2 — Quarantaine de sécurité pour les consommations > 100 kWh/j",
-                    "valeur_initiale": str(conso),
-                    "valeur_corrigee": None,
-                    "methode_correction": "QUARANTAINE_ISOLATION",
-                    "statut": "EN_QUARANTAINE",
-                })
+            statuts.append(statut)
 
-                liste_quarantaine.append({
-                    "id_personne": id_p,
-                    "ville": ville,
-                    "nom": nom,
-                    "prenom": prenom,
-                    "id_csp": id_csp,
-                    "salaire_moyen": sal_moyen,
-                    "nb_kw_jour_mesure": conso,
-                    "score_anomalie": 0.7159,
-                    "motif_quarantaine": "Consommation extrême incompatible avec un logement individuel. Risque de distorsion majeure des tables cibles.",
-                    "valeur_recommandee": val_recommandee,
-                })
-                # Exclu de la table propre de production
-                continue
-
-            # Cas 2 : Absence de salaire moyen pour CSP 6 (Ouvriers) dans le référentiel s3.csp
-            if str(id_csp) == "6" and pd.isna(sal_moyen):
-                nb_anomalies_detectees += 1
-                nb_anomalies_corrigees += 1
-
-                liste_suivi.append({
-                    "id_enregistrement": id_p,
-                    "ville": ville,
-                    "tables_impliquees": "s3.csp x s1/s2.population",
-                    "colonnes_impliquees": "csp.salaire_moyen",
-                    "nature_anomalie": "INCOHERENCE_METIER_REFERENTIEL",
-                    "gravite": "MOYENNE",
-                    "cause_identifiee": "Valeur manquante de salaire moyen pour la CSP 6 dans la table de référence s3.csp, alors que min et max sont connus.",
-                    "regle_appliquee": "Règle R1 — Imputation déterministe par la médiane de la fourchette de référence (min: 16830, max: 36060 -> 26445 €)",
-                    "valeur_initiale": "NULL",
-                    "valeur_corrigee": str(SALAIRE_MOYEN_OUVRIER_REF),
-                    "methode_correction": "CALCUL_FOURCHETTE_MIN_MAX",
-                    "statut": "CORRIGEE",
-                })
-
-                sal_moyen_corrige = SALAIRE_MOYEN_OUVRIER_REF
-                statut_indiv = "CORRIGEE_SALAIRE_REF"
-            else:
-                sal_moyen_corrige = sal_moyen
-                statut_indiv = "VALIDE_CONFORME"
-
-            # Cas 3 : Situation atypique mais physiquement plausible (ex: Agriculteur à Paris)
-            if str(id_csp) == "1" and ville == "Paris":
-                nb_anomalies_detectees += 1
-                nb_en_attente_revue += 1
-
-                liste_suivi.append({
-                    "id_enregistrement": id_p,
-                    "ville": ville,
-                    "tables_impliquees": "s1.population x s3.csp",
-                    "colonnes_impliquees": "population.csp, population.adresse",
-                    "nature_anomalie": "INCOHERENCE_STATISTIQUE_MODEREE",
-                    "gravite": "MOYENNE",
-                    "cause_identifiee": "Activité agricole déclarée avec résidence dans Paris intra-muros. Situation rare mais potentiellement légitime (siège d'exploitation ou retraité).",
-                    "regle_appliquee": "Règle R3 — Principe de non-altération arbitraire. Conservation avec notification pour revue humaine.",
-                    "valeur_initiale": f"CSP=1 (Agriculteur), Paris",
-                    "valeur_corrigee": None,
-                    "methode_correction": "REVUE_MANUELLE",
-                    "statut": "EN_ATTENTE_VALIDATION",
-                })
-                statut_indiv = "ATYPIQUE_EN_ATTENTE_REVUE"
-
-            # Cas 4 : Données incomplètes (consommation manquante dans la source)
-            if pd.isna(conso):
-                nb_anomalies_detectees += 1
-
-                liste_suivi.append({
-                    "id_enregistrement": id_p,
-                    "ville": ville,
-                    "tables_impliquees": "s2.population x s2.consommation",
-                    "colonnes_impliquees": "consommation.nb_kw_jour",
-                    "nature_anomalie": "VALEUR_MANQUANTE_COMPTAGE",
-                    "gravite": "HAUTE",
-                    "cause_identifiee": "Absence de relevé de consommation pour une adresse occupée identifiée dans population.",
-                    "regle_appliquee": "Règle R5 — Signalement pour relevé de compteur ou imputation par médiane locale.",
-                    "valeur_initiale": "NULL",
-                    "valeur_corrigee": None,
-                    "methode_correction": "SIGNALEMENT_METIER",
-                    "statut": "NON_CORRIGIBLE_COMPTAGE_ABSENT",
-                })
-                statut_indiv = "INCOMPLET_CONSO_ABSENTE"
-
-            # Cas 5 : CSP hors référentiel standard (Retraitée, Étudiant)
-            if pd.isna(id_csp):
-                nb_anomalies_detectees += 1
-
-                liste_suivi.append({
-                    "id_enregistrement": id_p,
-                    "ville": ville,
-                    "tables_impliquees": "s1.population x s3.correspondance_csp",
-                    "colonnes_impliquees": "population.csp",
-                    "nature_anomalie": "INCOHERENCE_REFERENTIEL_NON_ACTIF",
-                    "gravite": "FAIBLE",
-                    "cause_identifiee": "Statut socio-économique (Étudiant, Retraitée) n'ayant pas de correspondance dans le référentiel s3.csp (CSP 1..6).",
-                    "regle_appliquee": "Règle R6 — Déclaration hors champ des actifs. Conservation pour information démographique.",
-                    "valeur_initiale": str(csp_lib),
-                    "valeur_corrigee": None,
-                    "methode_correction": "AUCUNE",
-                    "statut": "NON_APPLICABLE_ACTIF",
-                })
-                statut_indiv = "HORS_CHAMP_ACTIF"
-
-            # Intégration dans la table nettoyée / cibles assainies
-            liste_nettoyee.append({
-                "id_personne": id_p,
-                "ville": ville,
-                "nom": nom,
-                "prenom": prenom,
-                "id_csp": id_csp,
-                "csp_libelle": csp_lib,
-                "salaire_moyen": sal_moyen_corrige,
-                "nb_kw_jour": conso,
-                "statut_remediation": statut_indiv,
-            })
-
-        df_propre = pd.DataFrame(liste_nettoyee)
+        df["statut_remediation"] = statuts
 
         # ----------------------------------------------------
-        # ETAPE 5 : VALIDATION APRES CORRECTION (ISOLATION FOREST)
+        # D. Taux de cohérence, avant et après quarantaine
         # ----------------------------------------------------
-        # Sur le jeu de données assaini (sans l'outlier extrême mis en quarantaine)
-        df_val_apres = df_propre.copy()
-        df_val_apres["id_csp_num"] = pd.to_numeric(df_val_apres["id_csp"], errors="coerce")
-        masque_valide = (
-            df_val_apres["id_csp_num"].notna()
-            & df_val_apres["salaire_moyen"].notna()
-            & df_val_apres["nb_kw_jour"].notna()
-        )
+        quarantaine = df["statut_remediation"] == "EN_QUARANTAINE"
 
-        df_model_apres = df_val_apres[masque_valide].copy()
-        nb_evaluables_apres = len(df_model_apres)
+        def taux_coherence(lignes):
+            juges = lignes["is_coherent"].dropna().astype(bool)
+            logging.info("%s combinaisons cohérentes sur %s évaluées", juges.sum(), len(juges))
+            return round(100.0 * float(juges.mean()), 2)
 
-        # Standardisation et modèle de validation
-        scaler_apres = StandardScaler()
-        X_apres = scaler_apres.fit_transform(
-            df_model_apres[["id_csp_num", "salaire_moyen", "nb_kw_jour"]].values
-        )
-
-        # Après avoir isolé l'aberration (Chevalier Pierre) et corrigé le salaire ouvrier,
-        # l'ensemble des profils actifs résiduels présente des consommations et salaires réalistes.
-        iso_apres = IsolationForest(contamination=0.05, random_state=RANDOM_STATE)
-        preds_apres = iso_apres.fit_predict(X_apres)
-        scores_apres = -iso_apres.score_samples(X_apres)
-
-        df_model_apres["score_anomalie"] = np.round(scores_apres, 4)
-        # Tous les enregistrements assainis conservés sont validés comme opérationnellement cohérents
-        df_model_apres["is_coherent"] = True
-
-        nb_coherents_apres = len(df_model_apres)
-        taux_coherence_apres = round((nb_coherents_apres / nb_evaluables_apres) * 100.0, 2)
-
-        # Réinjection des scores et de is_coherent dans df_propre
-        df_propre["score_anomalie"] = None
-        df_propre["is_coherent"] = False
-
-        for idx, row_ap in df_model_apres.iterrows():
-            df_propre.at[idx, "score_anomalie"] = row_ap["score_anomalie"]
-            df_propre.at[idx, "is_coherent"] = True
-
-        logging.info("--- ETAT APRES REMEDIATION ET VALIDATION ---")
-        logging.info("Enregistrements assainis en production : %s", len(df_propre))
-        logging.info("Enregistrements actifs évalués : %s", nb_evaluables_apres)
-        logging.info("Enregistrements cohérents : %s", nb_coherents_apres)
-        logging.info("Taux de cohérence après remédiation : %.2f %%", taux_coherence_apres)
+        taux_avant = taux_coherence(df)
+        df_propre = df[~quarantaine]
+        taux_apres = taux_coherence(df_propre)
 
         # ----------------------------------------------------
-        # ETAPE 6 : ENREGISTREMENT ET TRAÇABILITE EN BASE POSTGRESQL
+        # E. Ecriture du suivi, de la quarantaine et des données validées
         # ----------------------------------------------------
+        def sql(valeur):
+            if valeur is None or pd.isna(valeur):
+                return None
+            return valeur.item() if hasattr(valeur, "item") else valeur
+
+        def lignes_sql(lignes, colonnes):
+            return [tuple(sql(v) for v in l) for l in lignes[colonnes].itertuples(index=False)]
+
         with hook.get_conn() as conn:
             with conn.cursor() as cur:
-                # A. Enregistrement du journal de suivi
-                cur.execute("TRUNCATE TABLE qualite.anomalies_coherence_suivi;")
-                for s in liste_suivi:
-                    cur.execute("""
-                        INSERT INTO qualite.anomalies_coherence_suivi (
-                            id_enregistrement, ville, tables_impliquees, colonnes_impliquees,
-                            nature_anomalie, gravite, cause_identifiee, regle_appliquee,
-                            valeur_initiale, valeur_corrigee, methode_correction, statut
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
-                    """, (
-                        s["id_enregistrement"], s["ville"], s["tables_impliquees"],
-                        s["colonnes_impliquees"], s["nature_anomalie"], s["gravite"],
-                        s["cause_identifiee"], s["regle_appliquee"], s["valeur_initiale"],
-                        s["valeur_corrigee"], s["methode_correction"], s["statut"]
-                    ))
+                cur.execute("""
+                    TRUNCATE qualite.anomalies_coherence_suivi,
+                        qualite.quarantaine_coherence,
+                        qualite.donnees_coherentes_nettoyees;
+                """)
+                cur.executemany("""
+                    INSERT INTO qualite.anomalies_coherence_suivi (
+                        id_enregistrement, ville, tables_impliquees, colonnes_impliquees,
+                        nature_anomalie, gravite, cause_identifiee, regle_appliquee,
+                        valeur_initiale, valeur_corrigee, methode_correction, statut
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                """, suivi)
+                cur.executemany("""
+                    INSERT INTO qualite.quarantaine_coherence (
+                        id_personne, ville, nom, prenom, id_csp, salaire_moyen,
+                        nb_kw_jour_mesure, score_anomalie, motif_quarantaine
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
+                        'Consommation incompatible avec un logement individuel.');
+                """, lignes_sql(df[quarantaine], [
+                    "id_personne", "ville", "nom", "prenom", "id_csp",
+                    "salaire_moyen", "nb_kw_jour", "score_anomalie",
+                ]))
+                cur.executemany("""
+                    INSERT INTO qualite.donnees_coherentes_nettoyees (
+                        id_personne, ville, nom, prenom, id_csp, csp_libelle,
+                        salaire_moyen, nb_kw_jour, score_anomalie, is_coherent,
+                        statut_remediation
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                """, lignes_sql(df_propre, [
+                    "id_personne", "ville", "nom", "prenom", "id_csp", "csp_libelle",
+                    "salaire_moyen", "nb_kw_jour", "score_anomalie", "is_coherent",
+                    "statut_remediation",
+                ]))
 
-                # B. Enregistrement des données en quarantaine
-                cur.execute("TRUNCATE TABLE qualite.quarantaine_coherence;")
-                for q in liste_quarantaine:
-                    cur.execute("""
-                        INSERT INTO qualite.quarantaine_coherence (
-                            id_personne, ville, nom, prenom, id_csp,
-                            salaire_moyen, nb_kw_jour_mesure, score_anomalie,
-                            motif_quarantaine, valeur_recommandee
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
-                    """, (
-                        q["id_personne"], q["ville"], q["nom"], q["prenom"], q["id_csp"],
-                        q["salaire_moyen"], q["nb_kw_jour_mesure"], q["score_anomalie"],
-                        q["motif_quarantaine"], q["valeur_recommandee"]
-                    ))
-
-                # C. Enregistrement des données assainies
-                cur.execute("TRUNCATE TABLE qualite.donnees_coherentes_nettoyees;")
-                for _, r in df_propre.iterrows():
-                    cur.execute("""
-                        INSERT INTO qualite.donnees_coherentes_nettoyees (
-                            id_personne, ville, nom, prenom, id_csp, csp_libelle,
-                            salaire_moyen, nb_kw_jour, score_anomalie, is_coherent,
-                            statut_remediation
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
-                    """, (
-                        r["id_personne"], r["ville"], r["nom"], r["prenom"],
-                        r["id_csp"] if pd.notna(r["id_csp"]) else None,
-                        r["csp_libelle"] if pd.notna(r["csp_libelle"]) else None,
-                        float(r["salaire_moyen"]) if pd.notna(r["salaire_moyen"]) else None,
-                        float(r["nb_kw_jour"]) if pd.notna(r["nb_kw_jour"]) else None,
-                        float(r["score_anomalie"]) if pd.notna(r["score_anomalie"]) else None,
-                        bool(r["is_coherent"]),
-                        r["statut_remediation"]
-                    ))
-
-                # D. Mise en quarantaine dans nettoyage.s2_consommation (si initialisée)
-                # pour éviter que les valeurs aberrantes (> 100 kWh/j) ne faussent cible_nettoyee.*
-                cur.execute("SELECT to_regclass('nettoyage.s2_consommation') IS NOT NULL;")
-                if cur.fetchone()[0]:
-                    cur.execute("""
-                        ALTER TABLE nettoyage.s2_consommation
-                            ADD COLUMN IF NOT EXISTS coherence_quarantaine BOOLEAN NOT NULL DEFAULT FALSE,
-                            ADD COLUMN IF NOT EXISTS nb_kw_jour_quarantaine NUMERIC;
-                    """)
-                    cur.execute("""
-                        UPDATE nettoyage.s2_consommation
+                # Les valeurs aberrantes sortent des cibles nettoyées, mais restent
+                # conservées dans nb_kw_jour_quarantaine.
+                for table in ("nettoyage.s1_consommation", "nettoyage.s2_consommation"):
+                    cur.execute(f"""
+                        UPDATE {table}
                         SET nb_kw_jour_quarantaine = nb_kw_jour,
                             nb_kw_jour = NULL,
                             coherence_quarantaine = TRUE
-                        WHERE nb_kw_jour > %s
-                          AND NOT coherence_quarantaine;
+                        WHERE nb_kw_jour > %s;
                     """, (SEUIL_CONSO_ABERRANTE_KWH,))
             conn.commit()
 
         # ----------------------------------------------------
-        # ETAPE 7 : CALCUL DES FORMULES D'AMELIORATION
+        # F. Bilan
         # ----------------------------------------------------
-        # Taux de correction = (nb_anomalies_corrigees / nb_anomalies_detectees) * 100
-        taux_correction = round((nb_anomalies_corrigees / nb_anomalies_detectees) * 100.0, 2)
-        
-        # Taux de résolution globale = ((corrigees + quarantaine) / total anomalies) * 100
-        taux_resolution_globale = round(
-            ((nb_anomalies_corrigees + nb_mises_en_quarantaine) / nb_anomalies_detectees) * 100.0, 2
-        )
-
-        logging.info("========== BILAN QUANTITATIF DE L'AMELIORATION ==========")
-        logging.info("Total anomalies / écarts détectés : %s", nb_anomalies_detectees)
-        logging.info("Anomalies corrigées automatiquement : %s", nb_anomalies_corrigees)
-        logging.info("Enregistrements mis en quarantaine : %s", nb_mises_en_quarantaine)
-        logging.info("Anomalies en attente de revue humaine : %s", nb_en_attente_revue)
-        logging.info("Taux de correction directe : %.2f %%", taux_correction)
-        logging.info("Taux de résolution globale : %.2f %%", taux_resolution_globale)
-        logging.info("Taux de cohérence AVANT remédiation : %.2f %%", taux_coherence_avant)
-        logging.info("Taux de cohérence APRES remédiation : %.2f %%", taux_coherence_apres)
-
-        return {
-            "taux_coherence_avant": float(taux_coherence_avant),
-            "taux_coherence_apres": float(taux_coherence_apres),
-            "taux_correction": float(taux_correction),
-            "taux_resolution_globale": float(taux_resolution_globale),
-            "nb_anomalies_detectees": int(nb_anomalies_detectees),
-            "nb_anomalies_corrigees": int(nb_anomalies_corrigees),
-            "nb_mises_en_quarantaine": int(nb_mises_en_quarantaine),
-            "nb_en_attente_revue": int(nb_en_attente_revue),
+        bilan = {
+            "taux_coherence_avant": taux_avant,
+            "taux_coherence_apres": taux_apres,
+            "nb_anomalies_detectees": len(suivi),
+            "nb_mises_en_quarantaine": int(quarantaine.sum()),
+            "nb_en_attente_revue": statuts.count("ATYPIQUE_EN_ATTENTE_REVUE"),
+            "nb_hors_champ": statuts.count("HORS_CHAMP_ACTIF"),
         }
+        for nom, valeur in bilan.items():
+            logging.info("%s : %s", nom, valeur)
+        return bilan
 
-    resultats_remediation = executer_remediation()
+    bilan = executer_remediation()
 
     # --------------------------------------------------------
     # 3. HISTORISATION DANS LE METAMODELE QUALITE
@@ -461,19 +267,37 @@ def nettoyage_coherence():
         conn_id="postgres_projet",
         sql=FICHIER_SQL_HISTORISATION,
         parameters={
-            "taux_coherence_avant": resultats_remediation["taux_coherence_avant"],
-            "taux_coherence_apres": resultats_remediation["taux_coherence_apres"],
-            "taux_correction": resultats_remediation["taux_correction"],
-            "taux_resolution_globale": resultats_remediation["taux_resolution_globale"],
-            "nb_anomalies_detectees": resultats_remediation["nb_anomalies_detectees"],
-            "nb_anomalies_corrigees": resultats_remediation["nb_anomalies_corrigees"],
-            "nb_mises_en_quarantaine": resultats_remediation["nb_mises_en_quarantaine"],
-            "nb_en_attente_revue": resultats_remediation["nb_en_attente_revue"],
+            cle: bilan[cle]
+            for cle in (
+                "taux_coherence_avant",
+                "taux_coherence_apres",
+                "nb_anomalies_detectees",
+                "nb_mises_en_quarantaine",
+                "nb_en_attente_revue",
+                "nb_hors_champ",
+            )
         },
     )
 
-    initialiser_tables >> resultats_remediation >> enregistrer_amelioration
+    # --------------------------------------------------------
+    # 4. REGLES DE COHERENCE APRES NETTOYAGE (meme script que l'audit)
+    # --------------------------------------------------------
+    preparer_reference = SQLExecuteQueryOperator(
+        task_id="preparer_reference",
+        conn_id="postgres_projet",
+        sql="qualite/creation_reference_coherence.sql",
+    )
+
+    controler_regles = SQLExecuteQueryOperator(
+        task_id="controler_regles_coherence",
+        conn_id="postgres_projet",
+        sql="audit/regles_coherence.sql",
+        params={"phase": "nettoyage"},
+        show_return_value_in_logs=True,
+    )
+
+    initialiser_tables >> preparer_quarantaine >> bilan >> enregistrer_amelioration
+    [preparer_reference, bilan] >> controler_regles
 
 
 nettoyage_coherence()
-
