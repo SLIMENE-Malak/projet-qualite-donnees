@@ -28,3 +28,21 @@ SELECT
     0.001 AS facteur_conversion
 FROM s1.consommation;
 
+-- Mise à jour idempotente de la table de travail nettoyage.s1_consommation (si initialisée)
+-- afin que calcul_cibles_nettoyees utilise les consommations parisiennes en kW/jour.
+DO $$
+BEGIN
+    IF to_regclass('nettoyage.s1_consommation') IS NOT NULL THEN
+        ALTER TABLE nettoyage.s1_consommation
+            ADD COLUMN IF NOT EXISTS nb_kw_jour_harmonise BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS nb_kw_jour_unite TEXT DEFAULT 'W/j';
+
+        UPDATE nettoyage.s1_consommation
+        SET nb_kw_jour = ROUND(nb_kw_jour * 0.001, 4),
+            nb_kw_jour_harmonise = TRUE,
+            nb_kw_jour_unite = 'kW/j'
+        WHERE nb_kw_jour IS NOT NULL
+          AND NOT nb_kw_jour_harmonise;
+    END IF;
+END $$;
+

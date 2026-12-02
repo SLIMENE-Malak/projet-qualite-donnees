@@ -399,6 +399,24 @@ def nettoyage_coherence():
                         bool(r["is_coherent"]),
                         r["statut_remediation"]
                     ))
+
+                # D. Mise en quarantaine dans nettoyage.s2_consommation (si initialisée)
+                # pour éviter que les valeurs aberrantes (> 100 kWh/j) ne faussent cible_nettoyee.*
+                cur.execute("SELECT to_regclass('nettoyage.s2_consommation') IS NOT NULL;")
+                if cur.fetchone()[0]:
+                    cur.execute("""
+                        ALTER TABLE nettoyage.s2_consommation
+                            ADD COLUMN IF NOT EXISTS coherence_quarantaine BOOLEAN NOT NULL DEFAULT FALSE,
+                            ADD COLUMN IF NOT EXISTS nb_kw_jour_quarantaine NUMERIC;
+                    """)
+                    cur.execute("""
+                        UPDATE nettoyage.s2_consommation
+                        SET nb_kw_jour_quarantaine = nb_kw_jour,
+                            nb_kw_jour = NULL,
+                            coherence_quarantaine = TRUE
+                        WHERE nb_kw_jour > %s
+                          AND NOT coherence_quarantaine;
+                    """, (SEUIL_CONSO_ABERRANTE_KWH,))
             conn.commit()
 
         # ----------------------------------------------------
