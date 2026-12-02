@@ -107,7 +107,19 @@ def pipeline_qualite_global():
     )
 
     # ========================================================
-    # 8. AUDIT DES DONNEES CALCULEES (tables cibles)
+    # 8. AUDIT COHERENCE INTER-TABLE
+    # ========================================================
+
+    auditer_coherence = TriggerDagRunOperator(
+        task_id="auditer_coherence",
+        trigger_dag_id="audit_coherence",
+        wait_for_completion=True,
+        poke_interval=5,
+        deferrable=True,
+    )
+
+    # ========================================================
+    # 9. AUDIT DES DONNEES CALCULEES (tables cibles)
     # ========================================================
 
     auditer_cibles = TriggerDagRunOperator(
@@ -147,7 +159,8 @@ def pipeline_qualite_global():
         auditer_completude,
         auditer_conformite,
         auditer_doublons,
-        auditer_heterogeneite
+        auditer_heterogeneite,
+        auditer_coherence,
     ]
 
     # L'audit des cibles mesure les données calculées :
@@ -164,6 +177,7 @@ def pipeline_qualite_global():
         auditer_conformite,
         auditer_doublons,
         auditer_heterogeneite,
+        auditer_coherence,
         auditer_cibles
     ] >> consulter_historique
 
