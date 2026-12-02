@@ -44,21 +44,23 @@ SET id_personne_unifie = 's2:' || id_personne,
 -- 2. Rattachement de chaque fiche à un logement (même jointure que Consommation_CSP) :
 --    rang 0 = pas d'adresse, 1 = adresse sans consommation mesurée, 2 = consommation mesurée.
 --    "Mesurée" = valeur présente dans la source (une valeur imputée ne compte pas).
+--    Numéro et rue : colonnes adresse_numero et adresse_rue, décomposées par le
+--    nettoyage de conformité (l'adresse y est réécrite "N rue, CP Ville").
 DROP TABLE IF EXISTS rattachement;
 CREATE TEMP TABLE rattachement AS
 WITH personnes AS (
     SELECT 's1' AS source, id_personne, adresse,
-        REGEXP_MATCH(
-            TRANSLATE(LOWER(TRIM(adresse)), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc'),
-            '(\d+(?:\s?(?:bis|ter))?)\s+([^0-9,]+)$'
-        ) AS adr
+        ARRAY[
+            adresse_numero,
+            TRANSLATE(LOWER(adresse_rue), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc')
+        ] AS adr
     FROM nettoyage.s1_population
     UNION ALL
     SELECT 's2', id_personne, adresse,
-        REGEXP_MATCH(
-            TRANSLATE(LOWER(TRIM(adresse)), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc'),
-            '(\d+(?:\s?(?:bis|ter))?)\s+([^0-9,]+)$'
-        )
+        ARRAY[
+            adresse_numero,
+            TRANSLATE(LOWER(adresse_rue), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc')
+        ]
     FROM nettoyage.s2_population
 ),
 logements AS (

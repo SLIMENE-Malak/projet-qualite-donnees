@@ -1,6 +1,8 @@
 -- Cible nettoyée : Consommation_CSP (ID_CSP, Conso_moyenne_annuelle, Salaire_Moyen)
 -- Même rattachement personne -> logement que cibles/consommation_csp.sql (numéro + fin de
--- l'adresse = nom de rue), mais à partir des tables nettoyées :
+-- la rue = nom_rue), mais à partir des tables nettoyées :
+--   * numéro et rue : colonnes adresse_numero et adresse_rue, décomposées par le
+--     nettoyage de conformité (l'adresse y est réécrite "N rue, CP Ville") ;
 --   * id_csp : CSP traduite par la complétude (Paris et Evry au même format) ; une
 --     personne non classable (Etudiant, Retraitée) sort du calcul ;
 --   * adresse inconnue : la personne ne peut être rattachée à aucun logement ;
@@ -15,18 +17,18 @@ DROP TABLE IF EXISTS cible_nettoyee.consommation_csp;
 CREATE TABLE cible_nettoyee.consommation_csp AS
 WITH personnes AS (
     SELECT 's1' AS source, id_csp, poids,
-        REGEXP_MATCH(
-            TRANSLATE(LOWER(TRIM(adresse)), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc'),
-            '(\d+(?:\s?(?:bis|ter))?)\s+([^0-9,]+)$'
-        ) AS adr
+        ARRAY[
+            adresse_numero,
+            TRANSLATE(LOWER(adresse_rue), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc')
+        ] AS adr
     FROM nettoyage.s1_population
     WHERE id_csp IS NOT NULL AND poids > 0
     UNION ALL
     SELECT 's2', id_csp, poids,
-        REGEXP_MATCH(
-            TRANSLATE(LOWER(TRIM(adresse)), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc'),
-            '(\d+(?:\s?(?:bis|ter))?)\s+([^0-9,]+)$'
-        )
+        ARRAY[
+            adresse_numero,
+            TRANSLATE(LOWER(adresse_rue), 'àâäáéèêëíîïóôöúùûüÿç', 'aaaaeeeeiiiooouuuuyc')
+        ]
     FROM nettoyage.s2_population
     WHERE id_csp IS NOT NULL AND poids > 0
 ),
