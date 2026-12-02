@@ -44,6 +44,18 @@ VALUES
     {{ mesure["taux_conformite_adresse"] }},
 
     '%'
+),
+
+(
+    'conformite',
+
+    '{% if mesure["source"] == "S1" %}s1.population.adresse{% else %}s2.population.adresse{% endif %}',
+
+    'taux_adresse_complete',
+
+    {{ mesure["taux_adresse_complete"] }},
+
+    '%'
 )
 
 {% if not loop.last %},{% endif %}

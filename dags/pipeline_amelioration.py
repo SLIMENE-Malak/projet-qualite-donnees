@@ -23,7 +23,7 @@ from airflow.providers.common.sql.operators.sql import (
 # a vidés, l'hétérogénéité convertit aussi les valeurs imputées, etc.
 # Chaque nettoyage historise ses mesures "après" dans qualite.historique_qualite.
 #
-# Facteurs branchés : complétude, hétérogénéité, cohérence, doublons.
+# Facteurs branchés : conformité, complétude, hétérogénéité, cohérence, doublons.
 # Pour ajouter un facteur, créer sa tâche sur le même modèle et l'insérer
 # à sa place dans la chaîne "nettoyages" ci-dessous.
 
@@ -60,6 +60,7 @@ def pipeline_amelioration():
     )
 
     # 3. Nettoyages, dans l'ordre
+    nettoyer_conformite = declencher("nettoyer_conformite", "nettoyage_conformite")
     nettoyer_completude = declencher("nettoyer_completude", "nettoyage_completude")
     nettoyer_heterogeneite = declencher(
         "nettoyer_heterogeneite", "nettoyage_heterogeneite"
@@ -68,6 +69,7 @@ def pipeline_amelioration():
     nettoyer_doublons = declencher("nettoyer_doublons", "nettoyage_doublons")
 
     nettoyages = [
+        nettoyer_conformite,
         nettoyer_completude,
         nettoyer_heterogeneite,
         nettoyer_coherence,
