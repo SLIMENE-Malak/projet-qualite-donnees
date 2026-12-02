@@ -47,7 +47,10 @@ SELECT source,
         100.0 * COUNT(*) FILTER (WHERE a_numero_rue AND a_code_postal AND a_ville)
             / NULLIF(COUNT(*), 0),
         2
-    ) AS taux_adresse_complete
+    ) AS taux_adresse_complete,
+    COUNT(*) FILTER (WHERE format_conforme) AS nb_conformes,
+    COUNT(*) FILTER (WHERE a_numero_rue AND a_code_postal AND a_ville) AS nb_completes,
+    COUNT(*) AS nb_evalues
 FROM evaluation
 GROUP BY source
 ORDER BY source;

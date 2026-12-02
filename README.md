@@ -155,7 +155,7 @@ La détection (`pipeline_qualite_global`) et l'amélioration (`pipeline_ameliora
 - Les sources `s1` à `s4` ne sont **jamais modifiées**. `initialisation_nettoyage` les recopie dans le schéma `nettoyage` (`nettoyage.s1_population`, `nettoyage.s2_consommation`, `nettoyage.s3_csp`, ...).
 - Chaque DAG `nettoyage_<facteur>` corrige ces copies, dans l'ordre : conformité → complétude → hétérogénéité → cohérence → doublons.
 - Toute valeur ajoutée est tracée par deux colonnes : `<colonne>_impute` (valeur estimée ou mesurée) et `<colonne>_methode`.
-- Chaque nettoyage historise ses mesures « après » dans `qualite.historique_qualite`. L'objet commence par `nettoyage.`, ce qui permet de comparer avant et après.
+- Chaque nettoyage historise ses mesures « après » dans `qualite.historique_qualite`. L'objet et la métrique gardent le même nom avant et après ; la colonne `etape` (`brut`, `nettoye`, `final`) les distingue.
 - Dernière étape : `calcul_cibles_nettoyees` recalcule les trois cibles à partir de `nettoyage.*` dans le schéma `cible_nettoyee` (valeurs imputées, CSP traduite, poids des doublons), puis les compare à `cible.*` (tâche `comparer_avant_apres`).
 - Les cibles sont mesurées de la même façon avant (`audit_cibles`, dans la pipeline de détection) et après (`calcul_cibles_nettoyees`).
 
@@ -167,6 +167,26 @@ docker compose exec airflow-scheduler airflow dags test pipeline_amelioration
 - Les pipelines déclenchent d'autres DAGs : **tous les DAGs du projet doivent être activés** dans l'interface, sinon la pipeline attend sans fin.
 
 Pour lancer un nettoyage seul, exécuter d'abord `initialisation_nettoyage` (qui efface les corrections précédentes), puis le DAG du facteur.
+
+## 6 ter. Métamodèle de qualité
+
+Quatre tables du schéma `qualite`, créées par `creation_historique_qualite` :
+
+| Table | Question |
+| --- | --- |
+| `execution` | Quand, quelle pipeline, quel statut, sur quelle version des sources (nombre de lignes et empreinte) ? |
+| `metrique` | Que mesure-t-on et comment (définition, formule, unité, sens) ? |
+| `historique_qualite` | Quel résultat (valeur, numérateur, dénominateur, paramètres), à quelle étape ? |
+| `correction` | Qu'a-t-on changé ou signalé, avec quelle méthode ? |
+
+```sql
+SELECT * FROM qualite.execution ORDER BY date_debut DESC;                      -- choisir une exécution
+SELECT * FROM qualite.v_fiche_execution WHERE id_execution = '...';            -- tout ce qui s'y est passé
+SELECT * FROM qualite.v_avant_apres ORDER BY facteur, objet;                   -- bilan de tous les facteurs
+SELECT * FROM qualite.v_evolution WHERE metrique = 'taux_completude';          -- évolution dans le temps
+```
+
+**Ajouter une métrique** : la déclarer d'abord dans `creation_metamodele.sql`, sinon la base refuse la mesure. Un script d'historisation commence par `{% include 'qualite/_contexte.sql' %}` et finit par `{% include 'qualite/_sans_doublon.sql' %}`. S'il utilise `parameters`, ajouter `split_statements=True`. Les mesures antérieures au métamodèle (`id_execution` NULL) sont conservées et ignorées par les vues.
 
 ## 7. Arrêter, redémarrer, repartir de zéro
 

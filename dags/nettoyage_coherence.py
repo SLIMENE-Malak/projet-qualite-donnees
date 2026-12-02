@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 import logging
 
 import pandas as pd
@@ -183,6 +184,7 @@ def nettoyage_coherence():
         taux_avant = taux_coherence(df)
         df_propre = df[~quarantaine]
         taux_apres = taux_coherence(df_propre)
+        juges_apres = df_propre["is_coherent"].dropna().astype(bool)
 
         # ----------------------------------------------------
         # E. Ecriture du suivi, de la quarantaine et des données validées
@@ -253,6 +255,8 @@ def nettoyage_coherence():
             "nb_mises_en_quarantaine": int(quarantaine.sum()),
             "nb_en_attente_revue": statuts.count("ATYPIQUE_EN_ATTENTE_REVUE"),
             "nb_hors_champ": statuts.count("HORS_CHAMP_ACTIF"),
+            "nb_atypiques": int((~juges_apres).sum()),
+            "nb_evaluables": int(len(juges_apres)),
         }
         for nom, valeur in bilan.items():
             logging.info("%s : %s", nom, valeur)
@@ -267,16 +271,25 @@ def nettoyage_coherence():
         task_id="enregistrer_historique_amelioration",
         conn_id="postgres_projet",
         sql=FICHIER_SQL_HISTORISATION,
+        # requête paramétrée : une commande à la fois (contexte, puis mesures)
+        split_statements=True,
         parameters={
-            cle: bilan[cle]
-            for cle in (
-                "taux_coherence_avant",
-                "taux_coherence_apres",
-                "nb_anomalies_detectees",
-                "nb_mises_en_quarantaine",
-                "nb_en_attente_revue",
-                "nb_hors_champ",
-            )
+            **{
+                cle: bilan[cle]
+                for cle in (
+                    "nb_anomalies_detectees",
+                    "nb_mises_en_quarantaine",
+                    "nb_en_attente_revue",
+                    "nb_hors_champ",
+                    "nb_atypiques",
+                    "nb_evaluables",
+                )
+            },
+            "parametres": json.dumps({
+                "contamination": CONTAMINATION,
+                "random_state": RANDOM_STATE,
+                "seuil_quarantaine_kwh_jour": SEUIL_CONSO_ABERRANTE_KWH,
+            }),
         },
     )
 

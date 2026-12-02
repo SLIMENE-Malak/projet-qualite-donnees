@@ -162,9 +162,12 @@ def nettoyage_heterogeneite():
         task_id="enregistrer_historique_amelioration",
         conn_id="postgres_projet",
         sql=FICHIER_SQL_HISTORISATION,
+        # requête paramétrée : une commande à la fois (contexte, puis mesures)
+        split_statements=True,
         parameters={
             "moyenne_paris_avant": resultats_validation["moyenne_paris_avant"],
             "moyenne_paris_apres": resultats_validation["moyenne_paris_apres"],
+            "moyenne_evry": resultats_validation["moyenne_evry"],
             "ratio_avant": resultats_validation["ratio_avant"],
             "ratio_apres": resultats_validation["ratio_apres"],
             "nb_lignes_converties": resultats_validation["nb_lignes_converties"],

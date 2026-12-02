@@ -1,3 +1,5 @@
+{% include 'qualite/_contexte.sql' %}
+
 -- Historisation des doublons de personnes après nettoyage.
 -- Une personne réelle = un id_personne_unifie ; ses fiches se partagent un poids total de 1.
 --   taux_unicite     : personnes distinctes / poids total des fiches comptées (100 % si
@@ -18,18 +20,19 @@ mesures AS (
         (SELECT COUNT(*) FROM nettoyage.doublons_personne WHERE decision = 'doublon_probable') AS nb_probables
     FROM fiches
 )
-INSERT INTO qualite.historique_qualite (facteur, objet, metrique, valeur, unite)
-SELECT 'doublons',
-    'nettoyage.s1_population <-> nettoyage.s2_population',
-    v.metrique,
-    v.valeur,
-    v.unite
+INSERT INTO qualite.historique_qualite
+    (facteur, objet, metrique, etape, valeur, numerateur, denominateur, unite)
+SELECT 'doublons', 's1.population <-> s2.population', v.metrique, 'nettoye',
+    v.valeur, v.numerateur, v.denominateur, v.unite
 FROM mesures m
     CROSS JOIN LATERAL (
-        VALUES ('taux_unicite', ROUND(100.0 * m.nb_personnes / NULLIF(m.poids_total, 0), 2), '%'),
-            ('taux_redondance', ROUND(100 - 100.0 * m.nb_personnes / NULLIF(m.poids_total, 0), 2), '%'),
-            ('nb_doublons_resolus', m.nb_resolus, 'paires'),
-            ('nb_doublons_probables', m.nb_probables, 'paires'),
-            ('nb_personnes_distinctes', m.nb_personnes, 'personnes')
-    ) AS v(metrique, valeur, unite)
-RETURNING objet, metrique, valeur, unite;
+        VALUES ('taux_unicite', ROUND(100.0 * m.nb_personnes / NULLIF(m.poids_total, 0), 2),
+                m.nb_personnes::NUMERIC, m.poids_total, '%'),
+            ('taux_redondance', ROUND(100 - 100.0 * m.nb_personnes / NULLIF(m.poids_total, 0), 2),
+                m.poids_total - m.nb_personnes, m.poids_total, '%'),
+            ('nb_doublons_resolus', m.nb_resolus, NULL, NULL, 'paires'),
+            ('nb_doublons_probables', m.nb_probables, NULL, NULL, 'paires'),
+            ('nb_personnes_distinctes', m.nb_personnes, NULL, NULL, 'personnes')
+    ) AS v(metrique, valeur, numerateur, denominateur, unite)
+{% include 'qualite/_sans_doublon.sql' %}
+RETURNING objet, metrique, etape, valeur, unite;

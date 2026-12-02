@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 
 from airflow.sdk import dag, task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -53,11 +54,19 @@ def audit_doublons():
         task_id="enregistrer_historique",
         conn_id=CONN_ID,
         sql="qualite/historiser_doublons.sql",
+        # requête paramétrée : une commande à la fois (contexte, puis mesures)
+        split_statements=True,
         parameters={
             "taux_redondance": metriques["taux_redondance"],
             "taux_unicite": metriques["taux_unicite"],
             "nb_doublons_certains": metriques["nb_doublons_certains"],
             "nb_doublons_probables": metriques["nb_doublons_probables"],
+            "nb_enregistrements": metriques["nb_enregistrements"],
+            "parametres": json.dumps({
+                "seuil_identite": regle_doublons.SEUIL_IDENTITE,
+                "seuil_adresse": regle_doublons.SEUIL_ADRESSE,
+                "modele_adresse": regle_doublons.MODELE_ADRESSE,
+            }),
         },
     )
 

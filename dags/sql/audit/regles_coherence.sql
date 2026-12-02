@@ -1,3 +1,5 @@
+{% include 'qualite/_contexte.sql' %}
+
 -- Audit de cohérence INTER-TABLE : chaque règle croise deux tables.
 -- Taux = contrôles respectés / contrôles évaluables.
 -- Phase mesurée : {{ params.phase }} ('sources' avant nettoyage, 'nettoyage' après).
@@ -80,14 +82,19 @@ SELECT '{{ params.phase }}', 'R4 population_paris_evry', 's1.population <-> s2.p
 FROM personnes a
     JOIN personnes b ON b.identite = a.identite AND a.source = 's1' AND b.source = 's2';
 
-INSERT INTO qualite.historique_qualite (facteur, objet, metrique, valeur, unite)
+INSERT INTO qualite.historique_qualite
+    (facteur, objet, metrique, etape, valeur, numerateur, denominateur, unite)
 SELECT 'coherence',
-    '{{ params.phase }}.' || COALESCE(regle, 'toutes les règles'),
+    'inter-table.' || COALESCE(regle, 'toutes les règles'),
     'taux_coherence_inter_table',
+    '{% if params.phase == "sources" %}brut{% else %}nettoye{% endif %}',
     ROUND(100.0 * COUNT(*) FILTER (WHERE respecte) / COUNT(respecte), 2),
+    COUNT(*) FILTER (WHERE respecte),
+    COUNT(respecte),
     '%'
 FROM qualite.controles_coherence
 WHERE phase = '{{ params.phase }}'
 GROUP BY GROUPING SETS ((regle), ())
 HAVING COUNT(respecte) > 0
-RETURNING objet, metrique, valeur, unite;
+{% include 'qualite/_sans_doublon.sql' %}
+RETURNING objet, metrique, etape, valeur, unite;

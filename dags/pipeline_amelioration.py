@@ -1,12 +1,8 @@
 from datetime import datetime
 
 from airflow.sdk import dag
-from airflow.providers.standard.operators.trigger_dagrun import (
-    TriggerDagRunOperator,
-)
-from airflow.providers.common.sql.operators.sql import (
-    SQLExecuteQueryOperator,
-)
+
+from commun.metamodele import declencher, marquer_echec, requete
 
 
 # ============================================================
@@ -28,16 +24,6 @@ from airflow.providers.common.sql.operators.sql import (
 # à sa place dans la chaîne "nettoyages" ci-dessous.
 
 
-def declencher(task_id, dag_id):
-    return TriggerDagRunOperator(
-        task_id=task_id,
-        trigger_dag_id=dag_id,
-        wait_for_completion=True,
-        poke_interval=5,
-        deferrable=True,
-    )
-
-
 @dag(
     dag_id="pipeline_amelioration",
     start_date=datetime(2026, 1, 1),
@@ -45,10 +31,15 @@ def declencher(task_id, dag_id):
     catchup=False,
     template_searchpath="/opt/airflow/dags/sql",
     tags=["qualite", "amelioration"],
+    on_failure_callback=marquer_echec,
 )
 def pipeline_amelioration():
 
-    # 1. Sources à jour et historique prêt
+    # 1. Métamodèle prêt, exécution ouverte, sources à jour et identifiées
+    ouvrir_execution = requete("ouvrir_execution", "qualite/ouvrir_execution.sql")
+    version_sources = requete(
+        "enregistrer_version_sources", "qualite/enregistrer_version_sources.sql"
+    )
     charger_sources = declencher("charger_sources", "chargement_sources")
     initialiser_historique = declencher(
         "initialiser_historique", "creation_historique_qualite"
@@ -78,10 +69,22 @@ def pipeline_amelioration():
 
     # Mesure finale : la cohérence vide les valeurs mises en quarantaine après la
     # mesure faite par nettoyage_completude. On remesure donc l'état réel final.
-    mesurer_completude_finale = SQLExecuteQueryOperator(
-        task_id="mesurer_completude_finale",
-        conn_id="postgres_projet",
-        sql="nettoyage/historiser_completude_nettoyee.sql",
+    mesurer_completude_finale = requete(
+        "mesurer_completude_finale",
+        "nettoyage/historiser_completude_nettoyee.sql",
+        params={"etape": "final"},
+        show_return_value_in_logs=True,
+    )
+    mesurer_ratio_final = requete(
+        "mesurer_ratio_final",
+        "nettoyage/historiser_ratio_final.sql",
+        show_return_value_in_logs=True,
+    )
+
+    # Journal de toutes les corrections de cette exécution
+    enregistrer_corrections = requete(
+        "enregistrer_corrections",
+        "qualite/historiser_corrections.sql",
         show_return_value_in_logs=True,
     )
 
@@ -92,28 +95,34 @@ def pipeline_amelioration():
         "calculer_cibles_nettoyees", "calcul_cibles_nettoyees"
     )
 
-    # 5. Consultation de l'historique (avant / après)
-    consulter_historique = SQLExecuteQueryOperator(
-        task_id="consulter_historique",
-        conn_id="postgres_projet",
-        sql="qualite/consulter_historique_qualite.sql",
+    # 5. Clôture de l'exécution, puis bilan avant / après de tous les facteurs
+    cloturer_execution = requete("cloturer_execution", "qualite/cloturer_execution.sql")
+    consulter_avant_apres = requete(
+        "consulter_avant_apres",
+        "qualite/consulter_avant_apres.sql",
         show_return_value_in_logs=True,
     )
 
     # Orchestration
-    charger_sources >> initialiser_historique >> initialiser_nettoyage
-    charger_sources >> calculer_cibles
+    initialiser_historique >> ouvrir_execution >> charger_sources >> version_sources
+    version_sources >> [initialiser_nettoyage, calculer_cibles]
 
     precedent = initialiser_nettoyage
     for etape in nettoyages:
         precedent >> etape
         precedent = etape
 
-    precedent >> mesurer_completude_finale
+    mesures_finales = [
+        mesurer_completude_finale,
+        mesurer_ratio_final,
+        enregistrer_corrections,
+    ]
+    precedent >> mesures_finales
     (
-        [mesurer_completude_finale, calculer_cibles]
+        mesures_finales + [calculer_cibles]
         >> calculer_cibles_nettoyees
-        >> consulter_historique
+        >> cloturer_execution
+        >> consulter_avant_apres
     )
 
 

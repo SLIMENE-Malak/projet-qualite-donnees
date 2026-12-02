@@ -90,6 +90,7 @@ def nettoyage_completude():
         task_id="historiser_completude_nettoyee",
         conn_id=CONN_ID,
         sql="nettoyage/historiser_completude_nettoyee.sql",
+        params={"etape": "nettoye"},
         show_return_value_in_logs=True,
     )
 

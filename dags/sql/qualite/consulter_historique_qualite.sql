@@ -1,17 +1,18 @@
+-- Mesures rattachées à une exécution (les plus récentes d'abord), à l'heure de Paris.
+-- Pour comparer avant et après : qualite.v_avant_apres.
 SELECT
-    id_mesure,
-
-    date_mesure + INTERVAL '1 hour'
-        AS date_mesure,
-
-    facteur,
-    objet,
-    metrique,
-    valeur,
-    unite
-
-FROM qualite.historique_qualite
-
-ORDER BY
-    date_mesure DESC,
-    id_mesure DESC;
+    h.id_mesure,
+    h.date_mesure AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris' AS date_mesure,
+    h.id_execution,
+    h.facteur,
+    h.objet,
+    h.metrique,
+    h.etape,
+    h.valeur,
+    h.numerateur,
+    h.denominateur,
+    h.unite
+FROM qualite.historique_qualite h
+WHERE h.id_execution IS NOT NULL
+ORDER BY h.id_mesure DESC
+LIMIT 300;

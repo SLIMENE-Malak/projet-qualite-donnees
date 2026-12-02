@@ -1,8 +1,8 @@
+{% include 'qualite/_contexte.sql' %}
+
 -- Historisation de la conformité après nettoyage, dans qualite.historique_qualite.
 --   * taux_conformite_cp : même règle que l'audit (conformite_cp.sql), mesurée sur les
---     tables nettoyées. L'objet commence par "nettoyage." : avant (objet
---     "s1.consommation.code_postal") et après ("nettoyage.s1_consommation.code_postal")
---     se comparent directement.
+--     tables nettoyées. Même objet avant et après : l'étape (brut, nettoye) les distingue.
 --   * nb_codes_postaux_corriges : codes réparés par la forme.
 --   * nb_codes_postaux_vides : codes irréparables passés à NULL (laissés à la complétude).
 --   * nb_adresses_normalisees : adresses réécrites au format "N rue, CP Ville".
@@ -34,76 +34,65 @@ evaluation AS (
         simple ~ ('(^|[ ,])' || LOWER(ville) || '([ ,]|$)') AS a_ville
     FROM texte
 ),
-mesures (objet, metrique, valeur, unite) AS (
-    SELECT 'nettoyage.' || source || '_population.adresse', 'taux_conformite_adresse',
-        ROUND(100.0 * COUNT(*) FILTER (WHERE format_conforme) / NULLIF(COUNT(*), 0), 2),
-        '%'
-    FROM evaluation
-    GROUP BY source
+mesures (objet, metrique, numerateur, denominateur) AS (
+    SELECT source || '.population.adresse', 'taux_conformite_adresse',
+        COUNT(*) FILTER (WHERE format_conforme), COUNT(*)
+    FROM evaluation GROUP BY source
     UNION ALL
-    SELECT 'nettoyage.' || source || '_population.adresse', 'taux_adresse_complete',
-        ROUND(100.0 * COUNT(*) FILTER (WHERE a_numero_rue AND a_code_postal AND a_ville)
-            / NULLIF(COUNT(*), 0), 2),
-        '%'
-    FROM evaluation
-    GROUP BY source
+    SELECT source || '.population.adresse', 'taux_adresse_complete',
+        COUNT(*) FILTER (WHERE a_numero_rue AND a_code_postal AND a_ville), COUNT(*)
+    FROM evaluation GROUP BY source
     UNION ALL
-    SELECT 'nettoyage.s1_consommation.code_postal', 'taux_conformite_cp',
-        ROUND(100.0 * COUNT(*) FILTER (WHERE TRIM(code_postal) ~ '^75[0-9]{3}$')
-            / NULLIF(COUNT(code_postal), 0), 2),
-        '%'
+    SELECT 's1.consommation.code_postal', 'taux_conformite_cp',
+        COUNT(*) FILTER (WHERE TRIM(code_postal) ~ '^75[0-9]{3}$'), COUNT(code_postal)
     FROM nettoyage.s1_consommation
     UNION ALL
-    SELECT 'nettoyage.s2_consommation.code_postal', 'taux_conformite_cp',
-        ROUND(100.0 * COUNT(*) FILTER (WHERE TRIM(code_postal) ~ '^91[0-9]{3}$')
-            / NULLIF(COUNT(code_postal), 0), 2),
-        '%'
-    FROM nettoyage.s2_consommation
-    UNION ALL
-    SELECT 'nettoyage.s1_consommation.code_postal', 'nb_codes_postaux_corriges',
-        COUNT(*) FILTER (WHERE code_postal_corrige
-            AND code_postal_correction <> 'irreparable_vide')::NUMERIC,
-        'lignes'
+    SELECT 's1.consommation.code_postal', 'nb_codes_postaux_corriges',
+        COUNT(*) FILTER (WHERE code_postal_corrige AND code_postal_correction <> 'irreparable_vide'), NULL
     FROM nettoyage.s1_consommation
     UNION ALL
-    SELECT 'nettoyage.s2_consommation.code_postal', 'nb_codes_postaux_corriges',
-        COUNT(*) FILTER (WHERE code_postal_corrige
-            AND code_postal_correction <> 'irreparable_vide')::NUMERIC,
-        'lignes'
-    FROM nettoyage.s2_consommation
-    UNION ALL
-    SELECT 'nettoyage.s1_consommation.code_postal', 'nb_codes_postaux_vides',
-        COUNT(*) FILTER (WHERE code_postal_correction = 'irreparable_vide')::NUMERIC,
-        'lignes'
+    SELECT 's1.consommation.code_postal', 'nb_codes_postaux_vides',
+        COUNT(*) FILTER (WHERE code_postal_correction = 'irreparable_vide'), NULL
     FROM nettoyage.s1_consommation
     UNION ALL
-    SELECT 'nettoyage.s2_consommation.code_postal', 'nb_codes_postaux_vides',
-        COUNT(*) FILTER (WHERE code_postal_correction = 'irreparable_vide')::NUMERIC,
-        'lignes'
-    FROM nettoyage.s2_consommation
-    UNION ALL
-    SELECT 'nettoyage.s1_population.adresse', 'nb_adresses_normalisees',
-        COUNT(*) FILTER (WHERE adresse_normalisee)::NUMERIC,
-        'lignes'
+    SELECT 's1.population.adresse', 'nb_adresses_normalisees',
+        COUNT(*) FILTER (WHERE adresse_normalisee), NULL
     FROM nettoyage.s1_population
     UNION ALL
-    SELECT 'nettoyage.s2_population.adresse', 'nb_adresses_normalisees',
-        COUNT(*) FILTER (WHERE adresse_normalisee)::NUMERIC,
-        'lignes'
+    SELECT 's1.population.adresse', 'nb_adresses_non_reconnues',
+        COUNT(*) FILTER (WHERE adresse_format = 'non_reconnu'), NULL
+    FROM nettoyage.s1_population
+    UNION ALL
+    SELECT 's2.consommation.code_postal', 'taux_conformite_cp',
+        COUNT(*) FILTER (WHERE TRIM(code_postal) ~ '^91[0-9]{3}$'), COUNT(code_postal)
+    FROM nettoyage.s2_consommation
+    UNION ALL
+    SELECT 's2.consommation.code_postal', 'nb_codes_postaux_corriges',
+        COUNT(*) FILTER (WHERE code_postal_corrige AND code_postal_correction <> 'irreparable_vide'), NULL
+    FROM nettoyage.s2_consommation
+    UNION ALL
+    SELECT 's2.consommation.code_postal', 'nb_codes_postaux_vides',
+        COUNT(*) FILTER (WHERE code_postal_correction = 'irreparable_vide'), NULL
+    FROM nettoyage.s2_consommation
+    UNION ALL
+    SELECT 's2.population.adresse', 'nb_adresses_normalisees',
+        COUNT(*) FILTER (WHERE adresse_normalisee), NULL
     FROM nettoyage.s2_population
     UNION ALL
-    SELECT 'nettoyage.s1_population.adresse', 'nb_adresses_non_reconnues',
-        COUNT(*) FILTER (WHERE adresse_format = 'non_reconnu')::NUMERIC,
-        'lignes'
-    FROM nettoyage.s1_population
-    UNION ALL
-    SELECT 'nettoyage.s2_population.adresse', 'nb_adresses_non_reconnues',
-        COUNT(*) FILTER (WHERE adresse_format = 'non_reconnu')::NUMERIC,
-        'lignes'
+    SELECT 's2.population.adresse', 'nb_adresses_non_reconnues',
+        COUNT(*) FILTER (WHERE adresse_format = 'non_reconnu'), NULL
     FROM nettoyage.s2_population
 )
-INSERT INTO qualite.historique_qualite (facteur, objet, metrique, valeur, unite)
-SELECT 'conformite', objet, metrique, valeur, unite
-FROM mesures
-WHERE valeur IS NOT NULL
-RETURNING objet, metrique, valeur, unite;
+INSERT INTO qualite.historique_qualite
+    (facteur, objet, metrique, etape, valeur, numerateur, denominateur, unite)
+SELECT 'conformite', m.objet, m.metrique, 'nettoye',
+    -- une métrique sans dénominateur est un nombre, pas un taux
+    CASE WHEN d.unite = '%' THEN ROUND(100.0 * m.numerateur / NULLIF(m.denominateur, 0), 2)
+        ELSE m.numerateur END,
+    CASE WHEN d.unite = '%' THEN m.numerateur END,
+    m.denominateur,
+    d.unite
+FROM mesures m
+    JOIN qualite.metrique d ON d.metrique = m.metrique
+{% include 'qualite/_sans_doublon.sql' %}
+RETURNING objet, metrique, etape, valeur, unite;

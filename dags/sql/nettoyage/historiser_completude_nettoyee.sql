@@ -1,9 +1,10 @@
+-- Etape mesurée : {{ params.etape }} ('nettoye' après la complétude, 'final' après tous les nettoyages).
+{% include 'qualite/_contexte.sql' %}
+
 -- Historisation de la complétude après nettoyage, dans qualite.historique_qualite.
 -- Deux métriques par colonne :
---   * taux_completude : même définition que l'audit (valeurs non vides / lignes), mais
---     mesuré sur les tables nettoyées. L'objet commence par "nettoyage." : on compare
---     ainsi directement avant (objet "s2.consommation.nb_kw_jour") et après
---     (objet "nettoyage.s2_consommation.nb_kw_jour").
+--   * taux_completude : même définition et même objet que l'audit ; l'étape distingue
+--     l'avant (brut) de l'après (nettoye, final).
 --   * taux_imputation : part des valeurs estimées. Après imputation la complétude
 --     atteint mécaniquement 100 % : ce taux dit quelle part est mesurée ou estimée.
 -- Les colonnes laissées volontairement à NULL (adresse, CSP non classable) gardent
@@ -88,12 +89,18 @@ WITH mesures (table_nettoyee, colonne, metrique, numerateur, denominateur) AS (
                 ('salaire_moyen', 'taux_imputation', c.salaire_moyen_impute)
         ) AS v(colonne, metrique, numerateur)
 )
-INSERT INTO qualite.historique_qualite (facteur, objet, metrique, valeur, unite)
+INSERT INTO qualite.historique_qualite
+    (facteur, objet, metrique, etape, valeur, numerateur, denominateur, unite)
 SELECT 'completude',
-    table_nettoyee || '.' || colonne,
+    -- même objet que l'audit : nettoyage.s2_consommation -> s2.consommation
+    REGEXP_REPLACE(table_nettoyee, '^nettoyage\.(s[0-9])_', '\1.') || '.' || colonne,
     metrique,
+    '{{ params.etape }}',
     ROUND(100.0 * numerateur / denominateur, 2),
+    numerateur,
+    denominateur,
     '%'
 FROM mesures
 WHERE denominateur > 0
-RETURNING objet, metrique, valeur, unite;
+{% include 'qualite/_sans_doublon.sql' %}
+RETURNING objet, metrique, etape, valeur, unite;

@@ -1,63 +1,20 @@
-{% set mesures_cp =
-    ti.xcom_pull(task_ids='taux_conformite_cp') %}
+-- Audit de conformité des sources (valeurs transmises par XCom).
+{% include 'qualite/_contexte.sql' %}
 
-{% set mesures_adresse =
-    ti.xcom_pull(task_ids='taux_conformite_adresse') %}
-
-
+{% set mesures_cp = ti.xcom_pull(task_ids='taux_conformite_cp') %}
+{% set mesures_adresse = ti.xcom_pull(task_ids='taux_conformite_adresse') %}
 INSERT INTO qualite.historique_qualite
-(
-    facteur,
-    objet,
-    metrique,
-    valeur,
-    unite
-)
+    (facteur, objet, metrique, etape, valeur, numerateur, denominateur, unite)
 VALUES
-
-{% for mesure in mesures_cp %}
-
-(
-    'conformite',
-
-    '{% if mesure["source"] == "S1" %}s1.consommation.code_postal{% else %}s2.consommation.code_postal{% endif %}',
-
-    'taux_conformite_cp',
-
-    {{ mesure["taux_conformite_cp"] }},
-
-    '%'
-),
+{% for m in mesures_cp %}
+    ('conformite', '{{ m["source"] | lower }}.consommation.code_postal', 'taux_conformite_cp', 'brut',
+        {{ m["taux_conformite_cp"] if m["taux_conformite_cp"] is not none else 'NULL' }}, {{ m["nb_conformes"] }}, {{ m["nb_evalues"] }}, '%'),
+{% endfor %}
+{% for m in mesures_adresse %}
+    ('conformite', '{{ m["source"] | lower }}.population.adresse', 'taux_conformite_adresse', 'brut',
+        {{ m["taux_conformite_adresse"] if m["taux_conformite_adresse"] is not none else 'NULL' }}, {{ m["nb_conformes"] }}, {{ m["nb_evalues"] }}, '%'),
+    ('conformite', '{{ m["source"] | lower }}.population.adresse', 'taux_adresse_complete', 'brut',
+        {{ m["taux_adresse_complete"] if m["taux_adresse_complete"] is not none else 'NULL' }}, {{ m["nb_completes"] }}, {{ m["nb_evalues"] }}, '%'){% if not loop.last %},{% endif %}
 
 {% endfor %}
-
-
-{% for mesure in mesures_adresse %}
-
-(
-    'conformite',
-
-    '{% if mesure["source"] == "S1" %}s1.population.adresse{% else %}s2.population.adresse{% endif %}',
-
-    'taux_conformite_adresse',
-
-    {{ mesure["taux_conformite_adresse"] }},
-
-    '%'
-),
-
-(
-    'conformite',
-
-    '{% if mesure["source"] == "S1" %}s1.population.adresse{% else %}s2.population.adresse{% endif %}',
-
-    'taux_adresse_complete',
-
-    {{ mesure["taux_adresse_complete"] }},
-
-    '%'
-)
-
-{% if not loop.last %},{% endif %}
-
-{% endfor %};
+{% include 'qualite/_sans_doublon.sql' %};

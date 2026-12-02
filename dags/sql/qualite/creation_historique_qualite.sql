@@ -14,3 +14,6 @@ CREATE TABLE IF NOT EXISTS qualite.historique_qualite (
 ALTER TABLE qualite.historique_qualite
 ALTER COLUMN date_mesure
 SET DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC');
+
+-- Dictionnaire, exécutions, corrections et vues
+{% include 'qualite/creation_metamodele.sql' %}

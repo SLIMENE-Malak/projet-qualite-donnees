@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 import logging
 
 import pandas as pd
@@ -68,6 +69,7 @@ def audit_coherence():
                 "taux_coherence": 100.0,
                 "taux_anomalies": 0.0,
                 "nb_anomalies": 0,
+                "nb_evaluables": 0,
             }
 
         # ====================================================
@@ -220,6 +222,7 @@ def audit_coherence():
             "taux_coherence": float(taux_coherence),
             "taux_anomalies": float(taux_anomalies),
             "nb_anomalies": int(nb_anomalies),
+            "nb_evaluables": int(nombre_evaluable),
         }
 
     resultats = detecter_incoherences()
@@ -228,10 +231,14 @@ def audit_coherence():
         task_id="enregistrer_historique_coherence",
         conn_id="postgres_projet",
         sql="qualite/historiser_coherence.sql",
+        # requête paramétrée : une commande à la fois (contexte, puis mesures)
+        split_statements=True,
         parameters={
-            "taux_coherence": resultats["taux_coherence"],
-            "taux_anomalies": resultats["taux_anomalies"],
             "nb_anomalies": resultats["nb_anomalies"],
+            "nb_evaluables": resultats["nb_evaluables"],
+            "parametres": json.dumps(
+                {"contamination": CONTAMINATION, "random_state": RANDOM_STATE}
+            ),
         },
     )
 
