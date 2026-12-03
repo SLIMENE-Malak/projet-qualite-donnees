@@ -10,7 +10,7 @@ Ce guide permet, après avoir cloné le dépôt, de démarrer l'environnement, d
 
 - **Git**
 - **Docker Desktop**, démarré, avec au moins 4 Go de mémoire alloués (*Settings > Resources*).
-- Ports libres sur la machine : **8080** (interface Airflow) et **5433** (base du projet).
+- Ports libres sur la machine : **8080** (interface Airflow), **5433** (base du projet) et **3000** (Grafana).
 
 Vérification :
 
@@ -187,6 +187,22 @@ SELECT * FROM qualite.v_evolution WHERE metrique = 'taux_completude';          -
 ```
 
 **Ajouter une métrique** : la déclarer d'abord dans `creation_metamodele.sql`, sinon la base refuse la mesure. Un script d'historisation commence par `{% include 'qualite/_contexte.sql' %}` et finit par `{% include 'qualite/_sans_doublon.sql' %}`. S'il utilise `parameters`, ajouter `split_statements=True`. Les mesures antérieures au métamodèle (`id_execution` NULL) sont conservées et ignorées par les vues.
+
+## 6 quater. Tableau de bord Grafana
+
+<http://localhost:3000/d/qd-1-ensemble?kiosk> (plein écran), consultation sans connexion, quatre pages avec le menu en haut. Ajouter `GRAFANA_ADMIN_PASSWORD` et `GRAFANA_DB_PASSWORD` à son `.env` (modèle dans `.env.example`), puis `docker compose up -d`.
+
+| Page | Contenu |
+| --- | --- |
+| 1. Vue d'ensemble | Cinq facteurs avant et après, étapes de la dernière pipeline lancée (rafraîchies toutes les 5 secondes), exemples de corrections |
+| 2. Facteurs | Un facteur à la fois, choisi avec les boutons : mesures et corrections |
+| 3. Données calculées | Les trois tables cibles, avant et après nettoyage |
+| 4. Historique | Cliquer sur une exécution : résultats mesurés et corrections effectuées |
+
+- Les pages sont vides ou en erreur tant que les deux pipelines n'ont pas tourné une fois.
+- Grafana lit les deux bases avec le compte `grafana_lecture`, en lecture seule, créé par le service `grafana-init`. Dans la base d'Airflow, il ne voit que les colonnes utiles.
+- Les pages sont les fichiers `grafana/dashboards/*.json`.
+- Si Airflow n'est pas sur le port 8080, ajouter `&var-airflow=http://localhost:<port>` à l'adresse ci-dessus.
 
 ## 7. Arrêter, redémarrer, repartir de zéro
 

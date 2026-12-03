@@ -354,6 +354,59 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
+  # Crée (ou met à jour) le compte en lecture seule de Grafana dans les deux bases, puis s'arrête
+  grafana-init:
+    image: postgres:16
+    environment:
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?}
+      PROJET_DB_USER: ${PROJET_DB_USER:?}
+      PROJET_DB_PASSWORD: ${PROJET_DB_PASSWORD:?}
+      POSTGRES_AIRFLOW_PASSWORD: ${POSTGRES_AIRFLOW_PASSWORD:?}
+    volumes:
+      - ./grafana/init:/init:ro
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        set -e
+        PGPASSWORD="$$PROJET_DB_PASSWORD" psql -q -v ON_ERROR_STOP=1 -v mdp="$$GRAFANA_DB_PASSWORD" -h postgres-projet -U "$$PROJET_DB_USER" -d qualite_donnees -f /init/lecture_projet.sql
+        PGPASSWORD="$$POSTGRES_AIRFLOW_PASSWORD" psql -q -v ON_ERROR_STOP=1 -v mdp="$$GRAFANA_DB_PASSWORD" -h postgres -U airflow -d airflow -f /init/lecture_airflow.sql
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-projet:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+  # Tableau de bord : http://localhost:3000 (consultation sans connexion, depuis cette machine seulement)
+  grafana:
+    image: grafana/grafana:12.3.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?}
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: dark
+      # Mise en forme HTML des panneaux (tableau de bord local, en lecture seule)
+      GF_PANELS_DISABLE_SANITIZE_HTML: 'true'
+      GF_USERS_DEFAULT_LANGUAGE: fr-FR
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/1_vue_ensemble.json
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 2s
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    restart: always
+    depends_on:
+      grafana-init:
+        condition: service_completed_successfully
+
 volumes:
   postgres-db-volume:
   postgres-projet-volume:

@@ -1,0 +1,234 @@
+{
+  "uid": "qd-4-historique",
+  "title": "4. Historique",
+  "tags": [
+    "qualite"
+  ],
+  "timezone": "Europe/Paris",
+  "schemaVersion": 42,
+  "editable": true,
+  "graphTooltip": 0,
+  "refresh": "10s",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {
+    "hidden": true
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "pluginVersion": "12.3.0",
+      "title": "",
+      "transparent": true,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 2
+      },
+      "options": {
+        "mode": "html",
+        "content": "<style>\n.qh{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;height:100%;padding:0 6px}.qh b{font-size:17px;color:#fff;white-space:nowrap}\n.qh nav{display:flex;gap:4px;flex-wrap:wrap}.qh a{color:#b8bcc2;padding:6px 11px;border-radius:5px;font-size:13px;text-decoration:none;white-space:nowrap}\n.qh a:hover{background:#2a2e35;color:#fff}.qh a.on{background:#2a2e35;color:#fff;box-shadow:inset 0 -2px 0 #338ced}.qh a.bt{margin-left:auto;background:#1f60c4;color:#fff}\n[role=gridcell]:has(.qd){padding:0!important;border:0!important;background:transparent!important;align-items:flex-start!important}[role=row]:has(.qd){background:transparent!important;border:0!important}\n.qd{width:100%;font-size:13px;color:#d8d9da;line-height:1.35;white-space:normal}.qd *{box-sizing:border-box}\n.qd .v{font-size:28px;font-weight:600;color:#fff;line-height:1.15}.qd .s{color:#9a9fa5;font-size:12px}\n.qd .r{display:grid;grid-template-columns:minmax(90px,34%) 1fr;align-items:center;margin:0 0 7px}.qd .r>span{color:#c3c6ca;font-size:12.5px;padding-right:8px;overflow-wrap:anywhere}\n.qd .l{display:flex;align-items:center;gap:7px;height:12px;margin:2px 0}.qd .l i{display:block;height:10px;border-radius:0 4px 4px 0;min-width:2px}.qd .l em{font-style:normal;font-size:11.5px;white-space:nowrap}\n.qd .u .l{height:20px}.qd .u .l i{height:16px}\n.qd .g>div{position:relative;height:17px}.qd .g i{position:absolute;height:15px;border-radius:3px;min-width:3px}.qd .g em{position:absolute;font-style:normal;font-size:11.5px;white-space:nowrap}\n.qd .leg{display:flex;gap:16px;font-size:11.5px;color:#c3c6ca;margin-bottom:8px}.qd .leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}\n.qd table{width:100%;border-collapse:collapse;font-size:12.5px;background:transparent}.qd th{text-align:left;color:#8ab8f0;font-weight:600;padding:4px 5px;border:0;border-bottom:1px solid #34383e;background:transparent}.qd td{padding:5px 5px;border:0;border-bottom:1px solid #2a2e33;overflow-wrap:break-word}\n.qh.f a{border:1px solid #34383e}.qh.f a.on{background:#1f60c4;border-color:#1f60c4;box-shadow:none}\n</style><div class=\"qh\"><b>Qualité des données — Consommation énergétique</b><nav><a class=\"\" href=\"/d/qd-1-ensemble?kiosk&var-airflow=${airflow}\">Vue d'ensemble</a><a class=\"\" href=\"/d/qd-2-conformite?kiosk&var-airflow=${airflow}\">Facteurs</a><a class=\"\" href=\"/d/qd-3-cibles?kiosk&var-airflow=${airflow}\">Données calculées</a><a class=\"on\" href=\"/d/qd-4-historique?kiosk&var-airflow=${airflow}\">Historique</a></nav><a class=\"bt\" href=\"${airflow}\" target=\"_blank\">Ouvrir Airflow ↗</a></div>"
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "pluginVersion": "12.3.0",
+      "title": "Exécutions (cliquer sur une date)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 2,
+        "w": 8,
+        "h": 24
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "projet"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "projet"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT '<div class=\"qd\"><table><tr><th>Date</th><th>Pipeline</th><th>État</th><th>Durée</th></tr>' || STRING_AGG(\n'<tr' || CASE WHEN id_execution = ${execution:sqlstring} THEN ' style=\"background:#1d3557\"' ELSE '' END || '><td><a style=\"color:#8ab8f0;white-space:nowrap\" href=\"/d/qd-4-historique?kiosk&var-airflow=${airflow}&var-execution=' || REPLACE(REPLACE(id_execution, '%', '%25'), '+', '%2B') || '\">' || TO_CHAR(date_debut AT TIME ZONE 'Europe/Paris', 'DD/MM/YYYY HH24:MI') || '</a></td><td>' ||\nCASE pipeline WHEN 'pipeline_qualite_global' THEN 'Détection' WHEN 'pipeline_amelioration' THEN 'Amélioration' ELSE pipeline END || '</td><td style=\"white-space:nowrap\">' ||\nCASE statut WHEN 'succes' THEN '<span style=\"color:#22b83a\">✓ Succès</span>' WHEN 'echec' THEN '<span style=\"color:#f2575a\">✗ Échec</span>' WHEN 'en_cours' THEN '<span style=\"color:#338ced\">▶ En cours</span>' ELSE 'DAG seul' END || '</td><td style=\"white-space:nowrap\">' ||\nCOALESCE(ROUND(EXTRACT(EPOCH FROM date_fin - date_debut)) || ' s', '–') || '</td></tr>', '' ORDER BY date_debut DESC) || '</table></div>' AS html FROM qualite.execution"
+        }
+      ],
+      "options": {
+        "showHeader": false,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "minWidth": 50,
+            "wrapText": true,
+            "cellOptions": {
+              "type": "markdown",
+              "dynamicHeight": true
+            }
+          },
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "transformations": []
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "pluginVersion": "12.3.0",
+      "title": "Résultats mesurés",
+      "description": "Résultats principaux de l'exécution choisie. Amélioration : état après nettoyage",
+      "gridPos": {
+        "x": 8,
+        "y": 2,
+        "w": 16,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "projet"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "projet"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT COALESCE((WITH q AS (SELECT CASE facteur WHEN 'conformite' THEN 'Conformité' WHEN 'completude' THEN 'Complétude' WHEN 'heterogeneite' THEN 'Hétérogénéité' WHEN 'coherence' THEN 'Cohérence' ELSE 'Doublons' END AS \"Facteur\", nom AS \"Ce qu'on a mesuré\", REPLACE(TRIM_SCALE(ROUND(valeur, 3))::TEXT, '.', ',') || CASE unite WHEN '%' THEN ' %' ELSE '' END AS \"Résultat\",\nREPLACE(TRIM_SCALE(ROUND(numerateur, 2)) || ' / ' || TRIM_SCALE(ROUND(denominateur, 2)), '.', ',') AS \"Calcul\"\nFROM (SELECT DISTINCT ON (v.k) v.k, v.nom, h.facteur, h.valeur, h.unite, h.numerateur::NUMERIC, h.denominateur::NUMERIC FROM qualite.historique_qualite h JOIN (VALUES\n(1, 'taux_conformite_cp', 's1.consommation.code_postal', 'Codes postaux corrects, Paris'), (2, 'taux_conformite_cp', 's2.consommation.code_postal', 'Codes postaux corrects, Évry'),\n(3, 'taux_conformite_adresse', 's1.population.adresse', 'Adresses au bon format, Paris'), (4, 'taux_conformite_adresse', 's2.population.adresse', 'Adresses au bon format, Évry'),\n(5, 'taux_completude', 's2.consommation.nb_kw_jour', 'Consommations renseignées, Évry'), (6, 'taux_completude', 's2.population.adresse', 'Adresses renseignées, Évry'), (7, 'taux_completude', 's3.csp.salaire_moyen', 'Salaires moyens renseignés'),\n(8, 'ratio_echelle', NULL, 'Rapport des consommations Évry / Paris'), (9, 'taux_coherence_inter_table', 'inter-table.toutes les règles', 'Liens corrects entre les tables'), (10, 'taux_redondance', NULL, 'Personnes en double')\n) v(k, metrique, objet, nom) ON h.metrique = v.metrique AND (v.objet IS NULL OR h.objet = v.objet) WHERE h.id_execution = ${execution:sqlstring} ORDER BY v.k, h.id_mesure DESC) m ORDER BY k), l AS (SELECT ROW_NUMBER() OVER () AS n, ROW_TO_JSON(q) AS j FROM q)\nSELECT '<div class=\"qd\"><table><tr>' || (SELECT STRING_AGG('<th>' || key || '</th>', '' ORDER BY o) FROM (SELECT j FROM l WHERE n = 1) a, JSON_EACH_TEXT(a.j) WITH ORDINALITY e(key, value, o)) || '</tr>' ||\nSTRING_AGG(c.tr, '' ORDER BY l.n) || '</table></div>' FROM l, LATERAL (SELECT '<tr>' || STRING_AGG('<td>' || CASE WHEN value IS NULL THEN '–' ELSE CASE WHEN key IN ('Action', 'État', 'Décision') THEN CASE value WHEN 'corrige' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Corrigé</span>' WHEN 'estime' THEN '<span style=\"color:#338ced;white-space:nowrap\">≈ Estimé</span>' WHEN 'converti' THEN '<span style=\"color:#338ced;white-space:nowrap\">⇄ Converti</span>' WHEN 'fusionne' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Dédoublonné</span>' WHEN 'ecarte' THEN '<span style=\"color:#fbb315;white-space:nowrap\">⚠ Écarté</span>' WHEN 'signale' THEN '<span style=\"color:#9aa0a6;white-space:nowrap\">! Signalé</span>' WHEN 'success' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Succès</span>' WHEN 'succes' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Succès</span>' WHEN 'running' THEN '<span style=\"color:#338ced;white-space:nowrap\">▶ En cours</span>' WHEN 'deferred' THEN '<span style=\"color:#338ced;white-space:nowrap\">▶ En cours</span>' WHEN 'failed' THEN '<span style=\"color:#f2575a;white-space:nowrap\">✗ Échec</span>' WHEN 'upstream_failed' THEN '<span style=\"color:#f2575a;white-space:nowrap\">✗ Bloquée</span>' WHEN 'queued' THEN '<span style=\"color:#fbb315;white-space:nowrap\">En file</span>' WHEN 'scheduled' THEN '<span style=\"color:#fbb315;white-space:nowrap\">Prévue</span>' WHEN 'attente' THEN '<span style=\"color:#9aa0a6;white-space:nowrap\">En attente</span>' WHEN 'EN_QUARANTAINE' THEN '<span style=\"color:#fbb315;white-space:nowrap\">⚠ Quarantaine</span>' WHEN 'EN_ATTENTE_VALIDATION' THEN '<span style=\"color:#e76624;white-space:nowrap\">! À vérifier</span>' WHEN 'NON_APPLICABLE_ACTIF' THEN '<span style=\"color:#9aa0a6;white-space:nowrap\">Hors référentiel</span>' ELSE value END\nWHEN key IN ('Taux') THEN REPLACE(ROUND(value::NUMERIC, 1)::TEXT, '.', ',') || ' %' WHEN key = 'Durée' THEN REPLACE(value, '.', ',') || ' s' WHEN value ~ '^[0-9]{4,7}$' AND key ~ 'onso|Salaire|/an' THEN REPLACE(TO_CHAR(value::NUMERIC, 'FM9,999,999'), ',', '&#160;') ELSE CASE value WHEN 's1.consommation.code_postal' THEN 'Code postal Paris' WHEN 's2.consommation.code_postal' THEN 'Code postal Évry' WHEN 's1.population.adresse' THEN 'Adresse Paris' WHEN 's2.population.adresse' THEN 'Adresse Évry' WHEN 's1.population.csp' THEN 'CSP Paris' WHEN 's2.population.csp' THEN 'CSP Évry' WHEN 's1.consommation.nb_kw_jour' THEN 'Conso. Paris' WHEN 's2.consommation.nb_kw_jour' THEN 'Conso. Évry' WHEN 's3.csp.salaire_moyen' THEN 'Salaire moyen CSP' WHEN 'R1 population_csp' THEN 'Population ↔ CSP' WHEN 'R2 population_consommation' THEN 'Population ↔ Consommation' WHEN 'R3 consommation_iris' THEN 'Consommation ↔ IRIS' WHEN 'R4 population_paris_evry' THEN 'Paris ↔ Évry' WHEN 'consommation_csp.conso_moyenne_annuelle' THEN 'CSP : consommation' WHEN 'consommation_csp.salaire_moyen' THEN 'CSP : salaire moyen' WHEN 'consommation_iris_evry.conso_moyenne_annuelle' THEN 'IRIS Évry : consommation' WHEN 'consommation_iris_paris.conso_moyenne_annuelle' THEN 'IRIS Paris : consommation' WHEN 'chiffres_en_trop_retires' THEN 'chiffres en trop retirés' WHEN 'caracteres_non_numeriques_retires' THEN 'caractères non numériques retirés' WHEN 'mediane_ville' THEN 'médiane de la ville' WHEN 'mediane_rue' THEN 'médiane de la rue' ELSE REPLACE(REPLACE(REGEXP_REPLACE(value, '^([0-9]+)[.]([0-9]+)( |$)', '\\1,\\2\\3'), '&', '&amp;'), '<', '&lt;') END END END || '</td>', '' ORDER BY o) || '</tr>' AS tr FROM JSON_EACH_TEXT(l.j) WITH ORDINALITY e(key, value, o)) c), '<div class=\"qd\" style=\"color:#9a9fa5\">' || 'Aucun résultat enregistré pour cette exécution.' || '</div>') AS html"
+        }
+      ],
+      "options": {
+        "showHeader": false,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "minWidth": 50,
+            "wrapText": true,
+            "cellOptions": {
+              "type": "markdown",
+              "dynamicHeight": true
+            }
+          },
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "transformations": []
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "pluginVersion": "12.3.0",
+      "title": "Corrections effectuées",
+      "description": "Liste complète, faire défiler",
+      "gridPos": {
+        "x": 8,
+        "y": 12,
+        "w": 16,
+        "h": 14
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "projet"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "projet"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT COALESCE((WITH q AS (SELECT CASE facteur WHEN 'conformite' THEN 'Conformité' WHEN 'completude' THEN 'Complétude' WHEN 'heterogeneite' THEN 'Hétérogénéité' WHEN 'coherence' THEN 'Cohérence' ELSE 'Doublons' END AS \"Facteur\", CASE WHEN objet LIKE 's4.iris%' THEN 'Rue IRIS' WHEN objet = 's1.population' THEN 'Personne Paris' WHEN objet = 's2.population' THEN 'Personne Évry' WHEN objet LIKE 'population x%' THEN 'CSP et consommation' ELSE objet END AS \"Objet\",\nidentifiant AS \"Ligne\", action AS \"Action\", COALESCE(valeur_avant, 'vide') AS \"Avant\", COALESCE(valeur_apres, 'vide') AS \"Après\", REGEXP_REPLACE(methode, '^milieu_bornes_x_ratio_median .*', 'déduit des salaires min et max') AS \"Méthode\"\nFROM qualite.correction WHERE id_execution = ${execution:sqlstring} ORDER BY ARRAY_POSITION(ARRAY['conformite','completude','heterogeneite','coherence','doublons'], facteur::TEXT), objet, identifiant), l AS (SELECT ROW_NUMBER() OVER () AS n, ROW_TO_JSON(q) AS j FROM q)\nSELECT '<div class=\"qd\"><table><tr>' || (SELECT STRING_AGG('<th>' || key || '</th>', '' ORDER BY o) FROM (SELECT j FROM l WHERE n = 1) a, JSON_EACH_TEXT(a.j) WITH ORDINALITY e(key, value, o)) || '</tr>' ||\nSTRING_AGG(c.tr, '' ORDER BY l.n) || '</table></div>' FROM l, LATERAL (SELECT '<tr>' || STRING_AGG('<td>' || CASE WHEN value IS NULL THEN '–' ELSE CASE WHEN key IN ('Action', 'État', 'Décision') THEN CASE value WHEN 'corrige' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Corrigé</span>' WHEN 'estime' THEN '<span style=\"color:#338ced;white-space:nowrap\">≈ Estimé</span>' WHEN 'converti' THEN '<span style=\"color:#338ced;white-space:nowrap\">⇄ Converti</span>' WHEN 'fusionne' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Dédoublonné</span>' WHEN 'ecarte' THEN '<span style=\"color:#fbb315;white-space:nowrap\">⚠ Écarté</span>' WHEN 'signale' THEN '<span style=\"color:#9aa0a6;white-space:nowrap\">! Signalé</span>' WHEN 'success' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Succès</span>' WHEN 'succes' THEN '<span style=\"color:#22b83a;white-space:nowrap\">✓ Succès</span>' WHEN 'running' THEN '<span style=\"color:#338ced;white-space:nowrap\">▶ En cours</span>' WHEN 'deferred' THEN '<span style=\"color:#338ced;white-space:nowrap\">▶ En cours</span>' WHEN 'failed' THEN '<span style=\"color:#f2575a;white-space:nowrap\">✗ Échec</span>' WHEN 'upstream_failed' THEN '<span style=\"color:#f2575a;white-space:nowrap\">✗ Bloquée</span>' WHEN 'queued' THEN '<span style=\"color:#fbb315;white-space:nowrap\">En file</span>' WHEN 'scheduled' THEN '<span style=\"color:#fbb315;white-space:nowrap\">Prévue</span>' WHEN 'attente' THEN '<span style=\"color:#9aa0a6;white-space:nowrap\">En attente</span>' WHEN 'EN_QUARANTAINE' THEN '<span style=\"color:#fbb315;white-space:nowrap\">⚠ Quarantaine</span>' WHEN 'EN_ATTENTE_VALIDATION' THEN '<span style=\"color:#e76624;white-space:nowrap\">! À vérifier</span>' WHEN 'NON_APPLICABLE_ACTIF' THEN '<span style=\"color:#9aa0a6;white-space:nowrap\">Hors référentiel</span>' ELSE value END\nWHEN key IN ('Taux') THEN REPLACE(ROUND(value::NUMERIC, 1)::TEXT, '.', ',') || ' %' WHEN key = 'Durée' THEN REPLACE(value, '.', ',') || ' s' WHEN value ~ '^[0-9]{4,7}$' AND key ~ 'onso|Salaire|/an' THEN REPLACE(TO_CHAR(value::NUMERIC, 'FM9,999,999'), ',', '&#160;') ELSE CASE value WHEN 's1.consommation.code_postal' THEN 'Code postal Paris' WHEN 's2.consommation.code_postal' THEN 'Code postal Évry' WHEN 's1.population.adresse' THEN 'Adresse Paris' WHEN 's2.population.adresse' THEN 'Adresse Évry' WHEN 's1.population.csp' THEN 'CSP Paris' WHEN 's2.population.csp' THEN 'CSP Évry' WHEN 's1.consommation.nb_kw_jour' THEN 'Conso. Paris' WHEN 's2.consommation.nb_kw_jour' THEN 'Conso. Évry' WHEN 's3.csp.salaire_moyen' THEN 'Salaire moyen CSP' WHEN 'R1 population_csp' THEN 'Population ↔ CSP' WHEN 'R2 population_consommation' THEN 'Population ↔ Consommation' WHEN 'R3 consommation_iris' THEN 'Consommation ↔ IRIS' WHEN 'R4 population_paris_evry' THEN 'Paris ↔ Évry' WHEN 'consommation_csp.conso_moyenne_annuelle' THEN 'CSP : consommation' WHEN 'consommation_csp.salaire_moyen' THEN 'CSP : salaire moyen' WHEN 'consommation_iris_evry.conso_moyenne_annuelle' THEN 'IRIS Évry : consommation' WHEN 'consommation_iris_paris.conso_moyenne_annuelle' THEN 'IRIS Paris : consommation' WHEN 'chiffres_en_trop_retires' THEN 'chiffres en trop retirés' WHEN 'caracteres_non_numeriques_retires' THEN 'caractères non numériques retirés' WHEN 'mediane_ville' THEN 'médiane de la ville' WHEN 'mediane_rue' THEN 'médiane de la rue' ELSE REPLACE(REPLACE(REGEXP_REPLACE(value, '^([0-9]+)[.]([0-9]+)( |$)', '\\1,\\2\\3'), '&', '&amp;'), '<', '&lt;') END END END || '</td>', '' ORDER BY o) || '</tr>' AS tr FROM JSON_EACH_TEXT(l.j) WITH ORDINALITY e(key, value, o)) c), '<div class=\"qd\" style=\"color:#9a9fa5\">' || (SELECT CASE pipeline WHEN 'pipeline_amelioration' THEN 'Aucune correction enregistrée.' ELSE 'Aucune correction : la détection mesure la qualité, elle ne modifie rien.' END FROM qualite.execution WHERE id_execution = ${execution:sqlstring}) || '</div>') AS html"
+        }
+      ],
+      "options": {
+        "showHeader": false,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "minWidth": 50,
+            "wrapText": true,
+            "cellOptions": {
+              "type": "markdown",
+              "dynamicHeight": true
+            }
+          },
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "transformations": []
+    }
+  ],
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "name": "execution",
+        "label": "Exécution",
+        "type": "query",
+        "refresh": 1,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "projet"
+        },
+        "query": "SELECT TO_CHAR(date_debut AT TIME ZONE 'Europe/Paris', 'DD/MM/YYYY HH24:MI:SS') || ' - ' || pipeline || ' (' || statut || ')' AS __text, id_execution AS __value FROM qualite.execution ORDER BY date_debut DESC",
+        "hide": 2
+      },
+      {
+        "name": "airflow",
+        "type": "textbox",
+        "hide": 2,
+        "query": "http://localhost:8080",
+        "current": {
+          "text": "http://localhost:8080",
+          "value": "http://localhost:8080"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "http://localhost:8080",
+            "value": "http://localhost:8080"
+          }
+        ]
+      }
+    ]
+  }
+}

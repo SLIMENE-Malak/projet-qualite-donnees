@@ -1,0 +1,25 @@
+apiVersion: 1
+datasources:
+  - name: Projet (resultats)
+    uid: projet
+    type: grafana-postgresql-datasource
+    url: postgres-projet:5432
+    user: grafana_lecture
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
+    jsonData:
+      database: qualite_donnees
+      sslmode: disable
+      postgresVersion: 1600
+    isDefault: true
+  - name: Airflow (pipelines)
+    uid: airflow
+    type: grafana-postgresql-datasource
+    url: postgres:5432
+    user: grafana_lecture
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
+    jsonData:
+      database: airflow
+      sslmode: disable
+      postgresVersion: 1600

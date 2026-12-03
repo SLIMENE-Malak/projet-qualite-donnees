@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from airflow.sdk import dag
+from airflow.sdk import TaskGroup, dag
 
 from commun.metamodele import declencher, marquer_echec, requete
 
@@ -8,8 +8,12 @@ from commun.metamodele import declencher, marquer_echec, requete
 # ============================================================
 # PIPELINE DE DETECTION
 # ============================================================
-# Distincte de la pipeline d'amélioration. Les audits ne font que lire les
-# sources : ils s'exécutent en parallèle. Chaque mesure est rattachée à
+# Distincte de la pipeline d'amélioration. Quatre blocs :
+#
+#   préparation -> audit des 5 facteurs (en parallèle) -> clôture
+#               -> audit des données calculées        ->
+#
+# Les audits ne font que lire les sources. Chaque mesure est rattachée à
 # l'exécution ouverte ici (métamodèle : voir qualite/creation_metamodele.sql).
 
 
@@ -24,41 +28,42 @@ from commun.metamodele import declencher, marquer_echec, requete
 )
 def pipeline_qualite_global():
 
-    # 1. Métamodèle prêt, exécution ouverte, sources chargées et identifiées
-    initialiser_historique = declencher(
-        "initialiser_historique", "creation_historique_qualite"
-    )
-    ouvrir_execution = requete("ouvrir_execution", "qualite/ouvrir_execution.sql")
-    charger_sources = declencher("charger_sources", "chargement_sources")
-    version_sources = requete(
-        "enregistrer_version_sources", "qualite/enregistrer_version_sources.sql"
-    )
+    with TaskGroup(
+        "preparation", group_display_name="Préparation", prefix_group_id=False
+    ) as preparation:
+        (
+            requete("ouvrir_execution", "qualite/ouvrir_execution.sql")
+            >> declencher("charger_sources", "chargement_sources")
+            >> requete(
+                "enregistrer_version_sources",
+                "qualite/enregistrer_version_sources.sql",
+            )
+        )
 
-    # 2. Audits des sources, un par facteur
-    audits = [
-        declencher("auditer_completude", "audit_completude"),
-        declencher("auditer_conformite", "audit_conformite"),
-        declencher("auditer_doublons", "audit_doublons"),
-        declencher("auditer_heterogeneite", "audit_heterogeneite"),
-        declencher("auditer_coherence", "audit_coherence"),
-    ]
+    with TaskGroup(
+        "audit_facteurs",
+        group_display_name="Audit des 5 facteurs",
+        prefix_group_id=False,
+    ) as audit_facteurs:
+        declencher("auditer_conformite", "audit_conformite")
+        declencher("auditer_completude", "audit_completude")
+        declencher("auditer_heterogeneite", "audit_heterogeneite")
+        declencher("auditer_coherence", "audit_coherence")
+        declencher("auditer_doublons", "audit_doublons")
 
-    # 3. Données calculées : cibles, puis leur audit
-    calculer_cibles = declencher("calculer_cibles", "calcul_cibles")
-    auditer_cibles = declencher("auditer_cibles", "audit_cibles")
+    with TaskGroup(
+        "audit_donnees_calculees",
+        group_display_name="Audit des données calculées",
+        prefix_group_id=False,
+    ) as audit_donnees_calculees:
+        (
+            declencher("calculer_cibles", "calcul_cibles")
+            >> declencher("auditer_cibles", "audit_cibles")
+        )
 
-    # 4. Clôture de l'exécution et consultation des mesures
-    cloturer_execution = requete("cloturer_execution", "qualite/cloturer_execution.sql")
-    consulter_historique = requete(
-        "consulter_historique_global",
-        "qualite/consulter_historique_qualite.sql",
-        show_return_value_in_logs=True,
-    )
+    cloture = requete("cloturer_execution", "qualite/cloturer_execution.sql")
 
-    initialiser_historique >> ouvrir_execution >> charger_sources >> version_sources
-    version_sources >> audits
-    version_sources >> calculer_cibles >> auditer_cibles
-    audits + [auditer_cibles] >> cloturer_execution >> consulter_historique
+    preparation >> [audit_facteurs, audit_donnees_calculees] >> cloture
 
 
 pipeline_qualite_global()
